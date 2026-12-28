@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { CheckCircle2, FileText, Printer, Search, Upload } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import { admissionSchema, validateUploadFile } from "@/lib/validation";
 import { PublicShell } from "@/components/site/PublicShell";
 import { PageHero } from "@/components/site/PageHero";
