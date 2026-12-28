@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import { PublicShell } from "@/components/site/PublicShell";
 import { PageHero } from "@/components/site/PageHero";
 import type { CertificateRecord } from "@/types/database";
