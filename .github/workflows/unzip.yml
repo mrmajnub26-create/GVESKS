@@ -1,0 +1,23 @@
+name: Unzip website
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip and commit
+        run: |
+          unzip -q gvesks-cloud-app.zip -d /tmp/site
+          cp -r /tmp/site/gvesks-website/. .
+          rm gvesks-cloud-app.zip
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Add website files"
+          git push
