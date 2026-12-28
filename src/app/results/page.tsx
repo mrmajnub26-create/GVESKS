@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { Award, Download, Search } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import { downloadResultPdf } from "@/lib/export-utils";
 import { PublicShell } from "@/components/site/PublicShell";
 import { PageHero } from "@/components/site/PageHero";
