@@ -1,0 +1,361 @@
+import type { AppDatabaseState } from "@/types/database";
+
+/**
+ * Strictly honest initial state used before Supabase is connected.
+ * Contains ZERO invented registration numbers, government affiliations,
+ * approvals, official addresses, emails, founding years, course names,
+ * staff names, fake results, or fake certificates.
+ * Every placeholder is editable directly inside the Super Admin Dashboard.
+ */
+export const INITIAL_STATE: AppDatabaseState = {
+  settings: {
+    org_name: "Gramin Vikash Evam Samaj Kalyan Samiti Bundu",
+    short_name: "GVESKS Bundu",
+    tagline: "Education, Skill Development & Community Welfare — Editable Tagline",
+    domain: "GVESKS.in",
+    registration_no_display: "",
+    logo_url: "/images/emblem-logo.jpg",
+    favicon_url: "/images/emblem-logo.jpg",
+    hero_banner_url: "/images/hero-banner.jpg",
+    hero_title: "Gramin Vikash Evam Samaj Kalyan Samiti Bundu",
+    hero_subtitle:
+      "Serving learners and communities in Bundu, Jharkhand, India. Update this hero message, banners, courses, and notices anytime from the Super Admin Dashboard.",
+    welcome_heading: "Welcome to Our Organization",
+    welcome_body:
+      "Welcome to the official portal of Gramin Vikash Evam Samaj Kalyan Samiti Bundu. This editable section is ready for your organization's introduction, values, and message to students, parents, and community members across Bundu and Jharkhand.",
+    phone: "6201687379",
+    whatsapp_number: "916201687379",
+    email_placeholder: "",
+    address_placeholder: "Bundu, Jharkhand, India — [Full office address editable in Admin Settings]",
+    city_state: "Bundu, Jharkhand, India",
+    maps_embed_url: "",
+    social_links: {
+      facebook: "",
+      instagram: "",
+      youtube: "",
+      twitter: "",
+    },
+    seo_title: "Gramin Vikash Evam Samaj Kalyan Samiti Bundu | GVESKS.in",
+    seo_description:
+      "Official portal of Gramin Vikash Evam Samaj Kalyan Samiti Bundu, Jharkhand. Explore courses, online admissions, notices, results, and certificate verification.",
+    gsc_verification_code: "",
+    enabled_modules: {
+      attendance: true,
+      fees: true,
+      certificates: true,
+      results: true,
+      video_gallery: true,
+      testimonials: true,
+      spam_honeypot: true,
+    },
+    upload_limits: {
+      max_photo_mb: 2,
+      max_document_mb: 5,
+      max_video_mb: 25,
+    },
+  },
+  pages: [
+    {
+      slug: "about",
+      title: "About Us",
+      subtitle: "Editable organizational profile for Bundu, Jharkhand, India.",
+      hero_image_url: "/images/about-community.jpg",
+      sections: [
+        {
+          heading: "Who We Are",
+          body: "[Editable placeholder] Share your organization's background, purpose, verified registration details (if applicable), and community initiatives here via Admin Dashboard → Website Settings.",
+        },
+        {
+          heading: "Our Approach",
+          body: "[Editable placeholder] Explain how Gramin Vikash Evam Samaj Kalyan Samiti Bundu delivers accessible learning, practical training, and transparent student services.",
+        },
+      ],
+      seo_title: "About Us | GVESKS Bundu",
+      seo_description: "Learn about Gramin Vikash Evam Samaj Kalyan Samiti Bundu, Jharkhand.",
+      is_published: true,
+    },
+    {
+      slug: "history",
+      title: "Organization History",
+      subtitle: "Document your verified journey and milestones from the Admin Dashboard.",
+      hero_image_url: "/images/community-outreach.jpg",
+      sections: [
+        {
+          heading: "Founding Story",
+          body: "[Editable placeholder] Add your founding year, origin story, and community inspiration here. No dates are pre-filled until you verify and publish them.",
+        },
+        {
+          heading: "Key Milestones",
+          body: "[Editable placeholder] List verified milestones, training batches, and community outreach activities over the years.",
+        },
+      ],
+      seo_title: "Organization History | GVESKS Bundu",
+      seo_description: "Journey and milestones of Gramin Vikash Evam Samaj Kalyan Samiti Bundu.",
+      is_published: true,
+    },
+    {
+      slug: "mission-vision",
+      title: "Mission and Vision",
+      subtitle: "Guiding principles editable directly without code changes.",
+      hero_image_url: "/images/about-community.jpg",
+      sections: [
+        {
+          heading: "Our Mission",
+          body: "[Editable placeholder] Write your organization's mission statement covering education, vocational readiness, and community development.",
+        },
+        {
+          heading: "Our Vision",
+          body: "[Editable placeholder] Write your long-term vision for empowering youth and families in Bundu, Jharkhand and beyond.",
+        },
+      ],
+      seo_title: "Mission and Vision | GVESKS Bundu",
+      seo_description: "Mission and vision of Gramin Vikash Evam Samaj Kalyan Samiti Bundu.",
+      is_published: true,
+    },
+    {
+      slug: "objectives",
+      title: "Our Objectives",
+      subtitle: "Core goals across education, skill development, and social welfare.",
+      hero_image_url: "/images/training-lab.jpg",
+      sections: [
+        {
+          heading: "Education & Literacy Support",
+          body: "[Editable placeholder] Define your academic support, literacy, and student guidance goals.",
+        },
+        {
+          heading: "Skill & Training Programs",
+          body: "[Editable placeholder] Define practical skill-building and livelihood preparation objectives.",
+        },
+        {
+          heading: "Community Welfare & Awareness",
+          body: "[Editable placeholder] Define social awareness, health, and youth empowerment objectives.",
+        },
+      ],
+      seo_title: "Our Objectives | GVESKS Bundu",
+      seo_description: "Core objectives of Gramin Vikash Evam Samaj Kalyan Samiti Bundu.",
+      is_published: true,
+    },
+    {
+      slug: "director-message",
+      title: "Chairman / Director Message",
+      subtitle: "Leadership note — replace name, photo, and message anytime.",
+      hero_image_url: "/images/about-community.jpg",
+      sections: [
+        {
+          heading: "Message from Leadership",
+          body: "[Editable placeholder] Add a personal welcome message from the Chairman or Director sharing encouragement for students, families, and community supporters.",
+        },
+        {
+          heading: "Signature",
+          body: "[Name & Designation — Editable via Admin Dashboard]",
+        },
+      ],
+      seo_title: "Chairman / Director Message | GVESKS Bundu",
+      seo_description: "Leadership message from Gramin Vikash Evam Samaj Kalyan Samiti Bundu.",
+      is_published: true,
+    },
+    {
+      slug: "privacy-policy",
+      title: "Privacy Policy",
+      subtitle: "How visitor and student information is handled and protected.",
+      hero_image_url: "",
+      sections: [
+        {
+          heading: "Data Collected",
+          body: "Forms on this website (Online Admission, Student Registration, and Contact Us) collect only the details you submit, such as name, parent names, contact number, email, address, qualification, and uploaded documents.",
+        },
+        {
+          heading: "Student Privacy",
+          body: "Student records, attendance, fees, results, and certificates are protected with role-based access controls. Students may only access their own personal records after authentication.",
+        },
+        {
+          heading: "Contact",
+          body: "For questions regarding privacy or data correction, contact Gramin Vikash Evam Samaj Kalyan Samiti Bundu at 6201687379.",
+        },
+      ],
+      seo_title: "Privacy Policy | GVESKS Bundu",
+      seo_description: "Privacy policy for GVESKS.in.",
+      is_published: true,
+    },
+    {
+      slug: "terms",
+      title: "Terms and Conditions",
+      subtitle: "General terms for website usage, admissions, and portal access.",
+      hero_image_url: "",
+      sections: [
+        {
+          heading: "Information Accuracy",
+          body: "[Editable placeholder] Customize official terms for course enrollment, fee policies, examinations, and certificate issuance before launching admissions.",
+        },
+        {
+          heading: "Account Security",
+          body: "Users are responsible for keeping portal credentials confidential and submitting truthful information in all forms.",
+        },
+      ],
+      seo_title: "Terms and Conditions | GVESKS Bundu",
+      seo_description: "Terms and conditions for GVESKS.in.",
+      is_published: true,
+    },
+  ],
+  team: [],
+  courses: [],
+  notices: [],
+  news: [],
+  events: [],
+  albums: [
+    {
+      id: "alb-training",
+      title: "Training Programs (Sample Layout Album)",
+      category: "training",
+      description: "Replace or add real event and training photographs from Admin → Gallery Management.",
+      cover_url: "/images/training-lab.jpg",
+      is_published: true,
+      display_order: 1,
+    },
+    {
+      id: "alb-activities",
+      title: "Community Activities (Sample Layout Album)",
+      category: "activities",
+      description: "Illustrative visual placeholders until you upload your organization's own photos.",
+      cover_url: "/images/community-outreach.jpg",
+      is_published: true,
+      display_order: 2,
+    },
+    {
+      id: "alb-events",
+      title: "Workshops & Sessions (Sample Layout Album)",
+      category: "events",
+      description: "Manage albums, captions, and visibility directly from the Admin Dashboard.",
+      cover_url: "/images/vocational-workshop.jpg",
+      is_published: true,
+      display_order: 3,
+    },
+  ],
+  galleryItems: [
+    {
+      id: "gal-1",
+      album_id: "alb-training",
+      media_type: "photo",
+      media_url: "/images/training-lab.jpg",
+      thumbnail_url: "/images/training-lab.jpg",
+      caption: "[Sample placeholder image] Replace with your training lab photograph in Admin Gallery.",
+      display_order: 1,
+      is_published: true,
+    },
+    {
+      id: "gal-2",
+      album_id: "alb-activities",
+      media_type: "photo",
+      media_url: "/images/community-outreach.jpg",
+      thumbnail_url: "/images/community-outreach.jpg",
+      caption: "[Sample placeholder image] Replace with your community outreach photograph.",
+      display_order: 2,
+      is_published: true,
+    },
+    {
+      id: "gal-3",
+      album_id: "alb-events",
+      media_type: "photo",
+      media_url: "/images/vocational-workshop.jpg",
+      thumbnail_url: "/images/vocational-workshop.jpg",
+      caption: "[Sample placeholder image] Replace with your workshop photograph.",
+      display_order: 3,
+      is_published: true,
+    },
+    {
+      id: "gal-4",
+      album_id: "alb-events",
+      media_type: "photo",
+      media_url: "/images/about-community.jpg",
+      thumbnail_url: "/images/about-community.jpg",
+      caption: "[Sample placeholder image] Replace with your seminar photograph.",
+      display_order: 4,
+      is_published: true,
+    },
+  ],
+  testimonials: [],
+  faqs: [
+    {
+      id: "faq-1",
+      question: "How do I apply for admission online?",
+      answer:
+        "Go to the Online Admission page, fill in your personal, educational, and course selection details, upload required files, and submit. You will receive a unique Application Number to track your status.",
+      display_order: 1,
+      is_published: true,
+    },
+    {
+      id: "faq-2",
+      question: "How can I check my admission status?",
+      answer:
+        "Open Online Admission → Track Application Status and enter your Application Number along with the registered mobile number.",
+      display_order: 2,
+      is_published: true,
+    },
+    {
+      id: "faq-3",
+      question: "How does online certificate verification work?",
+      answer:
+        "Enter the exact certificate number on the Certificate Verification page. Only approved and verified records maintained by authorized administrators are displayed.",
+      display_order: 3,
+      is_published: true,
+    },
+    {
+      id: "faq-4",
+      question: "How can I contact Gramin Vikash Evam Samaj Kalyan Samiti Bundu?",
+      answer:
+        "Call or message us on WhatsApp at 6201687379, or submit an inquiry through the Contact Us page.",
+      display_order: 4,
+      is_published: true,
+    },
+  ],
+  admissions: [],
+  students: [],
+  staff: [
+    {
+      id: "staff-owner-slot",
+      full_name: "Primary Owner (Super Admin)",
+      email: "[Set your email in Supabase Auth]",
+      phone: "6201687379",
+      role: "super_admin",
+      designation: "Owner & Super Administrator",
+      permissions: {
+        manage_cms: true,
+        manage_courses: true,
+        manage_admissions: true,
+        manage_students: true,
+        manage_notices: true,
+        manage_news: true,
+        manage_gallery: true,
+        manage_results: true,
+        manage_certificates: true,
+        manage_attendance: true,
+        manage_fees: true,
+        manage_messages: true,
+      },
+      is_active: true,
+      created_at: new Date().toISOString(),
+    },
+  ],
+  attendance: [],
+  fees: [],
+  results: [],
+  certificates: [],
+  messages: [],
+  logs: [
+    {
+      id: "log-init",
+      actor_name: "System Setup",
+      actor_role: "super_admin",
+      action: "INITIALIZE_PLACEHOLDERS",
+      entity_type: "site_settings",
+      entity_id: "1",
+      details: "Loaded editable placeholder configuration with zero fabricated organizational claims.",
+      created_at: new Date().toISOString(),
+    },
+  ],
+  analytics: {
+    total_views: 0,
+    views_by_page: {},
+    last_visit: "",
+  },
+};
