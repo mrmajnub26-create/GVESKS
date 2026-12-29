@@ -68,7 +68,7 @@ export function SiteFooter() {
               <li><Link href="/notices" className="hover:text-gold-300 transition-colors">Notice Board</Link></li>
               <li><Link href="/news" className="hover:text-gold-300 transition-colors">Latest News</Link></li>
               <li><Link href="/events" className="hover:text-gold-300 transition-colors">Events & Activities</Link></li>
-              <li><Link href="/results" className="hover:text-gold-300 transition-colors">Results</Link></li>
+             
               <li><Link href="/verify-certificate" className="hover:text-gold-300 transition-colors">Certificate Verification</Link></li>
             </ul>
           </div>
