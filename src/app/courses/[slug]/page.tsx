@@ -85,15 +85,7 @@ export default function CourseDetailsPage() {
                   <dd className="font-semibold text-navy-900">{course.eligibility || "Editable in Admin"}</dd>
                 </div>
               </div>
-              <div className="flex items-start gap-3">
-                <IndianRupee className="h-5 w-5 text-gold-600 shrink-0" />
-                <div>
-                  <dt className="text-xs uppercase text-ink-500 font-semibold">Course Fees</dt>
-                  <dd className="font-semibold text-navy-900">
-                    {course.fees_amount !== null ? `₹${course.fees_amount}` : course.fees_note || "Contact office"}
-                  </dd>
-                </div>
-              </div>
+              
             </dl>
             <Link
               href={`/admission?course=${encodeURIComponent(course.id)}`}
