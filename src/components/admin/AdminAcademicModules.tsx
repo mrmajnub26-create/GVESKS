@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Eye, EyeOff, Pin, Plus, Trash2 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { slugify } from "@/lib/validation";
+import { GalleryUploader } from "@/components/admin/GalleryUploader";
 
 export function AdminCoursesPanel() {
   const { state, upsertCourse, deleteCourse } = useAppStore();
@@ -241,6 +242,7 @@ export function AdminGalleryPanel() {
   return (
     <div className="space-y-6">
       <h2 className="font-display text-2xl font-bold text-navy-900">Gallery Management (Photos & Videos)</h2>
+      <GalleryUploader />
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="surface-card rounded-2xl p-5 space-y-3">
           <h3 className="font-semibold text-navy-900">Create Album</h3>
