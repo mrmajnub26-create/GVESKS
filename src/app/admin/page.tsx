@@ -328,7 +328,7 @@ export default function AdminDashboardPage() {
                   <button type="button" onClick={() => setSection("settings")} className="btn-navy rounded-lg px-4 py-2 text-xs">Edit Logo & Hero</button>
                   <button type="button" onClick={() => setSection("courses")} className="btn-gold rounded-lg px-4 py-2 text-xs">Add Course</button>
                   <button type="button" onClick={() => setSection("notices")} className="rounded-lg border border-border-subtle bg-white px-4 py-2 text-xs font-semibold">Publish Notice</button>
-                  <button type="button" onClick={() => setSection("certificates")} className="rounded-lg border border-border-subtle bg-white px-4 py-2 text-xs font-semibold">Issue Certificate</button>
+                 
                   <button type="button" onClick={() => setSection("backup")} className="rounded-lg border border-border-subtle bg-white px-4 py-2 text-xs font-semibold">Download Backup</button>
                 </div>
               </div>
