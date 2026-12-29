@@ -79,13 +79,13 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: React.ComponentType<{ 
   { id: "students", label: "Student Management", icon: GraduationCap },
   { id: "staff", label: "Staff & Users", icon: Users },
   { id: "notices", label: "Notice Management", icon: Bell },
-  { id: "news", label: "News & Events", icon: Newspaper },
+  
   { id: "gallery", label: "Gallery Management", icon: ImageIcon },
   { id: "results", label: "Result Management", icon: Award },
   { id: "certificates", label: "Certificates", icon: ShieldCheck },
   { id: "attendance", label: "Attendance", icon: CalendarCheck },
-  { id: "fees", label: "Fee Management", icon: IndianRupee },
-  { id: "messages", label: "Contact Messages", icon: Inbox },
+ 
+  
   { id: "settings", label: "Website Settings", icon: Settings },
   { id: "pages", label: "Page Content Editor", icon: FileText },
   { id: "community", label: "Team / Stories / FAQs", icon: Users },
@@ -320,12 +320,7 @@ export default function AdminDashboardPage() {
                   <p className="text-2xl font-bold text-navy-900">{state.notices.filter((n) => n.is_published).length}</p>
                   <button type="button" onClick={() => setSection("notices")} className="text-xs font-semibold text-navy-800 underline">Manage Notices →</button>
                 </div>
-                <div className="surface-card rounded-2xl p-6 space-y-2">
-                  <p className="text-xs font-semibold uppercase text-gold-700">Unread Contact Messages</p>
-                  <p className="text-2xl font-bold text-navy-900">{unreadMessages}</p>
-                  <button type="button" onClick={() => setSection("messages")} className="text-xs font-semibold text-navy-800 underline">Open Inbox →</button>
-                </div>
-              </div>
+                             </div>
 
               <div className="surface-card rounded-2xl p-6">
                 <h2 className="font-display text-xl font-bold text-navy-900 mb-3">Quick Actions</h2>
