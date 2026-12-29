@@ -82,7 +82,7 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: React.ComponentType<{ 
   
   { id: "gallery", label: "Gallery Management", icon: ImageIcon },
   { id: "results", label: "Result Management", icon: Award },
-  { id: "certificates", label: "Certificates", icon: ShieldCheck },
+  
   { id: "attendance", label: "Attendance", icon: CalendarCheck },
  
   
