@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -23,7 +24,7 @@ val releaseKeyPassword: String? =
 val releaseStoreFileObj = releaseStoreFile
     ?.takeIf { it.isNotBlank() }
     ?.let { path ->
-        val f = java.io.File(path)
+        val f = File(path)
         if (f.isAbsolute) f else rootProject.file(path)
     }
 
