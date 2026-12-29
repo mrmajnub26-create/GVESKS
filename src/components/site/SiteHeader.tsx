@@ -8,11 +8,7 @@ import { useAppStore } from "@/lib/store";
 
 const ABOUT_LINKS = [
   { href: "/about", label: "About Us" },
-  { href: "/history", label: "Organization History" },
-  { href: "/mission-vision", label: "Mission & Vision" },
-  { href: "/objectives", label: "Our Objectives" },
-  { href: "/director-message", label: "Chairman / Director Message" },
-  { href: "/team", label: "Our Team" },
+   { href: "/team", label: "Our Team" },
 ];
 
 const GALLERY_LINKS = [
