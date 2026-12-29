@@ -20,7 +20,7 @@ export default function TeamPage() {
         subtitle="Meet the leadership, educators, and coordinators of Gramin Vikash Evam Samaj Kalyan Samiti Bundu."
         breadcrumb={[{ label: "Our Team" }]}
         imageUrl="/images/about-community.jpg"
-      /><img src="/images/team-group.jpg" alt="GVESKS team" className="mx-auto mt-10 w-full max-w-5xl rounded-2xl px-4" />
+      /><img src="/images/team%20group.jpeg" alt="GVESKS team" className="mx-auto mt-10 w-full max-w-5xl rounded-2xl px-4" />
       <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
         {members.length === 0 ? (
           <div className="surface-card rounded-2xl p-10 text-center">
