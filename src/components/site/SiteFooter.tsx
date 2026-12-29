@@ -47,10 +47,6 @@ export function SiteFooter() {
             </h4>
             <ul className="space-y-2.5 text-sm">
               <li><Link href="/about" className="hover:text-gold-300 transition-colors">About Us</Link></li>
-              <li><Link href="/history" className="hover:text-gold-300 transition-colors">Organization History</Link></li>
-              <li><Link href="/mission-vision" className="hover:text-gold-300 transition-colors">Mission & Vision</Link></li>
-              <li><Link href="/objectives" className="hover:text-gold-300 transition-colors">Our Objectives</Link></li>
-              <li><Link href="/director-message" className="hover:text-gold-300 transition-colors">Chairman / Director Message</Link></li>
               <li><Link href="/team" className="hover:text-gold-300 transition-colors">Our Team</Link></li>
               <li><Link href="/testimonials" className="hover:text-gold-300 transition-colors">Student Testimonials</Link></li>
             </ul>

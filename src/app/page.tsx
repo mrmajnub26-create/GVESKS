@@ -186,18 +186,6 @@ export default function HomePage() {
               <Link href="/about" className="btn-navy rounded-lg px-5 py-2.5 text-sm">
                 Read About Us
               </Link>
-              <Link
-                href="/mission-vision"
-                className="rounded-lg border border-navy-900/20 bg-white px-5 py-2.5 text-sm font-semibold text-navy-900 hover:bg-surface-muted"
-              >
-                Mission & Vision
-              </Link>
-              <Link
-                href="/director-message"
-                className="rounded-lg border border-navy-900/20 bg-white px-5 py-2.5 text-sm font-semibold text-navy-900 hover:bg-surface-muted"
-              >
-                Leadership Message
-              </Link>
             </div>
           </div>
         </div>

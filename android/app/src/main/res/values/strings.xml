@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GVESKS Official</string>
+    <string name="org_full_name">Gramin Vikash Evam Samaj Kalyan Samiti Bundu</string>
+    <string name="offline_title">No Internet Connection</string>
+    <string name="offline_message">Internet connection nahi hai.\nApna mobile data ya Wi-Fi chalu karein aur Retry dabayein.</string>
+    <string name="retry">Retry</string>
+    <string name="press_back_again">App band karne ke liye Back dobara dabayein</string>
+</resources>

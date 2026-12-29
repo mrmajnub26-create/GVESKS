@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -105,6 +105,29 @@ export default function AdminDashboardPage() {
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function restoreSession() {
+      if (!isSupabaseConfigured()) return;
+      const supabase = createBrowserSupabaseClient();
+      if (!supabase) return;
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user || !active) return;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role, is_active")
+        .eq("id", user.id)
+        .single();
+      if (active && profile && profile.is_active && ["super_admin", "admin", "staff", "teacher"].includes(profile.role)) {
+        setAuthenticated(true);
+      }
+    }
+    restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
