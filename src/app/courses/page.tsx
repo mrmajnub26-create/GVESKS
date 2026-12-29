@@ -78,7 +78,7 @@ export default function CoursesPage() {
                   </p>
                   <div className="mt-5 flex items-center justify-between border-t border-border-subtle pt-4">
                     <span className="text-sm font-bold text-navy-900">
-                      {course.fees_amount !== null ? `₹${course.fees_amount}` : course.fees_note || "Contact for fees"}
+                     
                     </span>
                     <div className="flex items-center gap-3">
                       <Link
