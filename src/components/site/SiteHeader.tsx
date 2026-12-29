@@ -101,7 +101,7 @@ export function SiteHeader() {
             <img
               src={settings.logo_url || "/images/emblem-logo.jpg"}
               alt={settings.org_name}
-              className="h-12 w-12 shrink-0 rounded-full border border-gold-300/60 bg-white object-cover p-0.5"
+              className="h-16 w-16 shrink-0 rounded-full border border-gold-300/60 bg-white object-cover p-0.5"
             />
             <div className="min-w-0 leading-tight">
               <p className="font-display text-sm sm:text-[15px] font-bold text-navy-900 leading-snug lg:whitespace-nowrap">
