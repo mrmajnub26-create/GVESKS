@@ -162,16 +162,7 @@ export function SiteHeader() {
             >
               Notices
             </Link>
-            <Link
-              href="/results"
-              className={`rounded-md px-2.5 py-2 transition-colors hover:text-navy-900 ${
-                isActive("/results") ? "text-navy-900 font-semibold border-b-2 border-gold-500 rounded-b-none" : ""
-              }`}
-            >
-              Results
-            </Link>
-
-            <div className="group relative">
+                        <div className="group relative">
               <button
                 type="button"
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 transition-colors hover:text-navy-900"
@@ -234,7 +225,7 @@ export function SiteHeader() {
               <Link href="/courses" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Courses & Training Programs</Link>
               <Link href="/notices" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Notice Board</Link>
               <Link href="/news" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Latest News & Updates</Link>
-              <Link href="/results" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Results</Link>
+              
               <Link href="/verify-certificate" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Certificate Verification</Link>
               <p className="px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gold-700">Media & Support</p>
               {GALLERY_LINKS.map((l) => (
