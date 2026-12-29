@@ -127,9 +127,9 @@ export default function HomePage() {
               },
               {
                 icon: FileCheck2,
-                title: "Results & Certificate Verification",
-                desc: "Look up published examination results and verify approved certificates issued directly from authorized organization records.",
-                href: "/verify-certificate",
+                
+               title: "Certificate Verification",
+                desc: "Verify approved certificates issued directly from authorized organization records.",  href: "/verify-certificate",
                 cta: "Verify Record",
               },
             ].map((item) => {
