@@ -141,6 +141,15 @@ class MainActivity : AppCompatActivity() {
                         window.AndroidPrint.printPage();
                     }
                 };
+
+                // Keep screen zoom fixed inside the Android app
+                var vp = document.querySelector('meta[name="viewport"]');
+                if (!vp) {
+                    vp = document.createElement('meta');
+                    vp.setAttribute('name', 'viewport');
+                    document.head.appendChild(vp);
+                }
+                vp.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');
             })();
         """
     }
@@ -363,7 +372,8 @@ class MainActivity : AppCompatActivity() {
             allowContentAccess = true
             useWideViewPort = true
             loadWithOverviewMode = true
-            builtInZoomControls = true
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
             textZoom = 100
             mediaPlaybackRequiresUserGesture = false
