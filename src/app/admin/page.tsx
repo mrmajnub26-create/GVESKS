@@ -44,9 +44,11 @@ import {
   AdminSecurityPanel,
   AdminStaffPanel,
 } from "@/components/admin/AdminSystemModules";
+import { AdminEmployeeManagementPanel } from "@/components/admin/AdminEmployeeModules";
 
 type AdminSection =
   | "overview"
+  | "employee_portal"
   | "admissions_all"
   | "admissions_pending"
   | "admissions_approved"
@@ -71,6 +73,7 @@ type AdminSection =
 
 const NAV_ITEMS: { id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard },
+  { id: "employee_portal", label: "Employee Management", icon: Users },
   { id: "admissions_all", label: "New Admissions", icon: FileText },
   { id: "admissions_approved", label: "Approved Applications", icon: UserCheck },
   { id: "admissions_pending", label: "Pending Applications", icon: FileText },
@@ -386,6 +389,8 @@ export default function AdminDashboardPage() {
               <div className="surface-card rounded-2xl p-6">
                 <h2 className="font-display text-xl font-bold text-navy-900 mb-3">Quick Actions</h2>
                 <div className="flex flex-wrap gap-2.5">
+                  <button type="button" onClick={() => setSection("employee_portal")} className="rounded-lg bg-[#0E47A1] px-4 py-2 text-xs font-bold text-white">Employee Management</button>
+                  <Link href="/employee" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-[#0E47A1]">Open Employee App →</Link>
                   <button type="button" onClick={() => setSection("settings")} className="btn-navy rounded-lg px-4 py-2 text-xs">Edit Logo & Hero</button>
                   <button type="button" onClick={() => setSection("courses")} className="btn-gold rounded-lg px-4 py-2 text-xs">Add Course</button>
                   <button type="button" onClick={() => setSection("notices")} className="rounded-lg border border-border-subtle bg-white px-4 py-2 text-xs font-semibold">Publish Notice</button>
@@ -396,6 +401,7 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
+          {section === "employee_portal" && <AdminEmployeeManagementPanel />}
           {section === "admissions_all" && <AdminAdmissionsPanel filterStatus="all" />}
           {section === "admissions_pending" && <AdminAdmissionsPanel filterStatus="pending" />}
           {section === "admissions_approved" && <AdminAdmissionsPanel filterStatus="approved" />}

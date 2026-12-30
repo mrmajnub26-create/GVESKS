@@ -7,6 +7,7 @@ import {
   Bell,
   BookOpen,
   Calendar,
+  Download,
   FileCheck2,
   GraduationCap,
   MapPin,
@@ -16,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
+import { ANDROID_APK_FILENAME, ANDROID_APP_DOWNLOAD_URL, ANDROID_APP_VERSION } from "@/lib/app-release";
 import { PublicShell } from "@/components/site/PublicShell";
 
 export default function HomePage() {
@@ -77,6 +79,14 @@ export default function HomePage() {
               >
                 Explore Courses
               </Link>
+              <a
+                href={ANDROID_APP_DOWNLOAD_URL}
+                download={ANDROID_APK_FILENAME}
+                className="inline-flex items-center gap-2 rounded-lg border border-gold-300/60 bg-navy-900/70 px-6 py-3.5 text-sm sm:text-base font-semibold text-gold-300 backdrop-blur-xs transition-colors hover:bg-navy-900"
+              >
+                <Download className="h-4 w-4" />
+                Download App (v{ANDROID_APP_VERSION})
+              </a>
             </div>
             <div className="mt-9 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/15 pt-5 text-xs sm:text-sm text-white/80">
               <span className="inline-flex items-center gap-1.5">

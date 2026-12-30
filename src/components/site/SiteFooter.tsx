@@ -2,8 +2,9 @@
 
 import React from "react";
 import Link from "next/link";
-import { Mail, MapPin, Phone, MessageCircle, Globe } from "lucide-react";
+import { Download, Mail, MapPin, Phone, MessageCircle, Globe } from "lucide-react";
 import { useAppStore } from "@/lib/store";
+import { ANDROID_APK_FILENAME, ANDROID_APP_DOWNLOAD_URL, ANDROID_APP_VERSION } from "@/lib/app-release";
 
 export function SiteFooter() {
   const { state } = useAppStore();
@@ -99,17 +100,27 @@ export function SiteFooter() {
               </li>
             </ul>
 
-            <a
-              href={`https://wa.me/${settings.whatsapp_number}?text=${encodeURIComponent(
-                `Hello ${settings.org_name}, I would like information regarding admissions and programs.`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-gold inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm"
-            >
-              <MessageCircle className="h-4 w-4" />
-              Chat on WhatsApp
-            </a>
+            <div className="flex flex-wrap gap-2.5">
+              <a
+                href={`https://wa.me/${settings.whatsapp_number}?text=${encodeURIComponent(
+                  `Hello ${settings.org_name}, I would like information regarding admissions and programs.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-gold inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Chat on WhatsApp
+              </a>
+              <a
+                href={ANDROID_APP_DOWNLOAD_URL}
+                download={ANDROID_APK_FILENAME}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 transition-colors"
+              >
+                <Download className="h-4 w-4 text-gold-300" />
+                Download App (v{ANDROID_APP_VERSION})
+              </a>
+            </div>
           </div>
         </div>
 

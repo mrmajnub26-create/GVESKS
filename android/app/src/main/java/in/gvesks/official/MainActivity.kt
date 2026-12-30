@@ -308,16 +308,43 @@ class MainActivity : AppCompatActivity() {
 
         handler.postDelayed(hideSplashRunnable, MAX_SPLASH_MS)
 
+        val initialUrl = resolveStartUrl(intent)
+
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
             hideSplashOverlay()
         } else if (isNetworkAvailable()) {
             showWebContent()
-            webView.loadUrl(HOME_URL)
+            webView.loadUrl(initialUrl)
         } else {
-            lastFailedUrl = HOME_URL
+            lastFailedUrl = initialUrl
             showOfflineScreen()
             hideSplashOverlay()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val targetPath = intent.getStringExtra("target_path")
+        if (!targetPath.isNullOrBlank() && targetPath.startsWith("/") && !targetPath.startsWith("//")) {
+            val targetUrl = "$HOME_URL$targetPath"
+            if (isNetworkAvailable()) {
+                showWebContent()
+                webView.loadUrl(targetUrl)
+            } else {
+                lastFailedUrl = targetUrl
+                showOfflineScreen()
+            }
+        }
+    }
+
+    private fun resolveStartUrl(incoming: Intent?): String {
+        val targetPath = incoming?.getStringExtra("target_path")
+        return if (!targetPath.isNullOrBlank() && targetPath.startsWith("/") && !targetPath.startsWith("//")) {
+            "$HOME_URL$targetPath"
+        } else {
+            HOME_URL
         }
     }
 
@@ -384,6 +411,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.addJavascriptInterface(DownloadBridge(), "AndroidDownloader")
         webView.addJavascriptInterface(PrintBridge(), "AndroidPrint")
+        webView.addJavascriptInterface(ShareBridge(), "AndroidShare")
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) {
@@ -859,6 +887,51 @@ class MainActivity : AppCompatActivity() {
                 val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@runOnUiThread
                 val adapter = webView.createPrintDocumentAdapter("GVESKS-Document")
                 printManager.print("GVESKS-Document", adapter, PrintAttributes.Builder().build())
+            }
+        }
+    }
+
+    inner class ShareBridge {
+        @JavascriptInterface
+        fun shareBase64File(base64Data: String, rawFileName: String, mimeType: String, title: String) {
+            runOnUiThread {
+                try {
+                    val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                    val safeName = sanitizeFilename(rawFileName, mimeType)
+                    val dir = File(cacheDir, "shared_exports").apply { mkdirs() }
+                    val outFile = File(dir, safeName)
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                    val contentUri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "${packageName}.fileprovider",
+                        outFile
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType.ifBlank { "application/pdf" }
+                        putExtra(Intent.EXTRA_STREAM, contentUri)
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, title.ifBlank { "Share Document" }))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "File share nahi ho saki.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun shareText(title: String, text: String) {
+            runOnUiThread {
+                try {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, title.ifBlank { "Share" }))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "Share nahi ho saka.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

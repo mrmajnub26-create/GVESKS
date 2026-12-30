@@ -28,7 +28,7 @@ const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const NULLABLE_FK_KEYS = ["course_id", "student_id", "application_id", "album_id", "user_id"] as const;
 const DATE_KEYS = ["dob", "admission_date", "publish_date", "published_at", "event_date", "attendance_date", "payment_date", "exam_date", "issue_date"] as const;
-const ALLOWED_PRIVATE_FOLDERS = ["admissions", "students", "results", "certificates", "backups"] as const;
+const ALLOWED_PRIVATE_FOLDERS = ["admissions", "students", "employees", "results", "certificates", "backups"] as const;
 const ALLOWED_PRIVATE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "pdf", "json"] as const;
 
 export type PrivateStorageFolder = (typeof ALLOWED_PRIVATE_FOLDERS)[number];
