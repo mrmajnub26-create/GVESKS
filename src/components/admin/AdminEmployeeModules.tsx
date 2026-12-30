@@ -6,7 +6,7 @@ import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { getPrivateDocumentSignedUrl } from "@/lib/storage-utils";
 import { formatSupabaseError } from "@/lib/sync-utils";
-import { calculateNetSalary, monthName } from "@/lib/employee-utils";
+import { applyApprovedLeaveDeduction, calculateNetSalary, monthName } from "@/lib/employee-utils";
 import { generateEmployeeIdCardPdf, generateSalarySlipPdf } from "@/lib/employee-pdf";
 import type {
   EmployeeAttendanceRecord,
@@ -304,6 +304,41 @@ export function AdminEmployeeManagementPanel() {
                       if (!client) return;
                       const { error: uErr } = await client.from("employee_leaves").update({ status: nextStatus, admin_remarks: remarks, reviewed_at: new Date().toISOString() }).eq("id", lv.id);
                       if (uErr) return setError(formatSupabaseError(uErr));
+                      // Automatically deduct leave balance only on transition into approved
+                      if (nextStatus === "approved" && lv.status !== "approved") {
+                        const leaveYear = Number(lv.start_date.slice(0, 4)) || new Date().getFullYear();
+                        const { data: balRow } = await client
+                          .from("employee_leave_balances")
+                          .select("*")
+                          .eq("employee_id", lv.employee_id)
+                          .eq("year", leaveYear)
+                          .maybeSingle();
+                        const baseBal = balRow ?? {
+                          id: "",
+                          employee_id: lv.employee_id,
+                          year: leaveYear,
+                          casual_total: 12,
+                          casual_used: 0,
+                          sick_total: 10,
+                          sick_used: 0,
+                          other_total: 5,
+                          other_used: 0,
+                        };
+                        const updatedBal = applyApprovedLeaveDeduction(baseBal, lv.leave_type, lv.days_count);
+                        await client.from("employee_leave_balances").upsert(
+                          {
+                            employee_id: lv.employee_id,
+                            year: leaveYear,
+                            casual_total: updatedBal.casual_total,
+                            casual_used: updatedBal.casual_used,
+                            sick_total: updatedBal.sick_total,
+                            sick_used: updatedBal.sick_used,
+                            other_total: updatedBal.other_total,
+                            other_used: updatedBal.other_used,
+                          },
+                          { onConflict: "employee_id,year" }
+                        );
+                      }
                       await notifyUser(lv.employee_id, `Leave ${nextStatus.toUpperCase()}`, `Your ${lv.leave_type} leave (${lv.start_date} to ${lv.end_date}) was ${nextStatus}. ${remarks}`, "leave");
                       setNotice(`Leave marked ${nextStatus}.`);
                       await loadAll();

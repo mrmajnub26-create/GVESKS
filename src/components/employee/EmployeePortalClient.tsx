@@ -28,8 +28,15 @@ import {
 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { executeWithRetry, formatSupabaseError } from "@/lib/sync-utils";
+import { executeWithRetry, formatSupabaseError, isRetryableError } from "@/lib/sync-utils";
 import { getPrivateDocumentSignedUrl, uploadPrivateDocument } from "@/lib/storage-utils";
+import {
+  enqueueOfflineItem,
+  flushOfflineQueue,
+  loadOfflineQueue,
+  saveOfflineQueue,
+  type OfflineQueueItem,
+} from "@/lib/offline-queue";
 import {
   getGreetingByHour,
   getRemainingLeaveBalance,
@@ -79,7 +86,8 @@ type ActiveModule =
   | "dpr"
   | "view_docs"
   | "ta"
-  | "id_card";
+  | "id_card"
+  | "profile";
 
 const PREVIEW_STORAGE_KEY = "gvesks_emp_preview_v1";
 
@@ -145,6 +153,7 @@ const MODULE_ITEMS: {
   { id: "view_docs", label: "View Docs", subtitle: "My files", icon: FolderOpen, tileBg: "bg-slate-100", iconColor: "text-slate-700" },
   { id: "ta", label: "TA", subtitle: "Allowance", icon: Receipt, tileBg: "bg-rose-50", iconColor: "text-rose-600" },
   { id: "id_card", label: "ID Card", subtitle: "Digital QR", icon: CreditCard, tileBg: "bg-blue-100", iconColor: "text-[#0E47A1]" },
+  { id: "profile", label: "My Profile", subtitle: "Account", icon: User, tileBg: "bg-blue-50", iconColor: "text-[#1D4ED8]" },
 ];
 
 const EMPLOYEE_REALTIME_TABLES = [
@@ -176,6 +185,7 @@ export function EmployeePortalClient() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [pendingQueueCount, setPendingQueueCount] = useState(0);
 
   const [tab, setTab] = useState<BottomTab>("home");
   const [activeModule, setActiveModule] = useState<ActiveModule>(null);
@@ -197,6 +207,64 @@ export function EmployeePortalClient() {
       if (mountedRef.current) setToast(null);
     }, 3000);
   }, []);
+
+  const queueOfflineAction = useCallback(
+    (item: Omit<OfflineQueueItem, "attempts" | "createdAt">) => {
+      const storage = typeof window !== "undefined" ? window.localStorage : null;
+      const current = loadOfflineQueue(storage);
+      const { queue, added } = enqueueOfflineItem(current, item);
+      saveOfflineQueue(storage, queue);
+      if (mountedRef.current) setPendingQueueCount(queue.length);
+      return added;
+    },
+    []
+  );
+
+  const replayOfflineQueue = useCallback(async () => {
+    if (!supabaseEnabled || typeof window === "undefined" || !navigator.onLine) return;
+    const queue = loadOfflineQueue(window.localStorage);
+    if (queue.length === 0) {
+      if (mountedRef.current) setPendingQueueCount(0);
+      return;
+    }
+    const client = createBrowserSupabaseClient();
+    if (!client) return;
+
+    const result = await flushOfflineQueue(queue, async (entry) => {
+      if (entry.type === "attendance_check_in") {
+        const { error } = await client.from("employee_attendance").insert(entry.payload);
+        return { ok: !error, error };
+      }
+      if (entry.type === "leave_apply") {
+        const { error } = await client.from("employee_leaves").insert(entry.payload);
+        return { ok: !error, error };
+      }
+      if (entry.type === "travel_apply") {
+        const { error } = await client.from("employee_travel_plans").insert(entry.payload);
+        return { ok: !error, error };
+      }
+      if (entry.type === "dpr_submit") {
+        const { error } = await client.from("employee_dprs").insert(entry.payload);
+        return { ok: !error, error };
+      }
+      if (entry.type === "ta_submit") {
+        const { error } = await client.from("employee_ta_claims").insert(entry.payload);
+        return { ok: !error, error };
+      }
+      if (entry.type === "profile_update") {
+        const { id, ...fields } = entry.payload;
+        const { error } = await client.from("profiles").update(fields).eq("id", String(id));
+        return { ok: !error, error };
+      }
+      return { ok: true };
+    });
+
+    saveOfflineQueue(window.localStorage, result.remaining);
+    if (mountedRef.current) setPendingQueueCount(result.remaining.length);
+    if (result.syncedCount > 0) {
+      showToast(`Synced ${result.syncedCount} queued offline update(s)!`);
+    }
+  }, [supabaseEnabled, showToast]);
 
   const persistPreviewBundle = useCallback((next: EmployeeDashboardBundle) => {
     setBundle(next);
@@ -376,7 +444,13 @@ export function EmployeePortalClient() {
 
   useEffect(() => {
     mountedRef.current = true;
-    void loadEmployeeData();
+    if (typeof window !== "undefined") {
+      setPendingQueueCount(loadOfflineQueue(window.localStorage).length);
+    }
+    void (async () => {
+      await replayOfflineQueue();
+      await loadEmployeeData();
+    })();
 
     const onOffline = () => {
       if (mountedRef.current) setOffline(true);
@@ -384,7 +458,10 @@ export function EmployeePortalClient() {
     const onOnline = () => {
       if (mountedRef.current) {
         setOffline(false);
-        void loadEmployeeData();
+        void (async () => {
+          await replayOfflineQueue();
+          await loadEmployeeData();
+        })();
       }
     };
     window.addEventListener("offline", onOffline);
@@ -392,6 +469,19 @@ export function EmployeePortalClient() {
 
     let channel: ReturnType<NonNullable<ReturnType<typeof createBrowserSupabaseClient>>["channel"]> | null = null;
     const client = supabaseEnabled ? createBrowserSupabaseClient() : null;
+    const authSub = client?.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        if (mountedRef.current) {
+          setAuthenticated(false);
+          setActiveModule(null);
+        }
+      } else if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN") {
+        window.setTimeout(() => {
+          if (mountedRef.current) void loadEmployeeData();
+        }, 0);
+      }
+    });
+
     if (client && authenticated) {
       try {
         let ch = client.channel("gvesks-employee-sync");
@@ -410,9 +500,10 @@ export function EmployeePortalClient() {
       mountedRef.current = false;
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
+      authSub?.data.subscription.unsubscribe();
       if (channel && client) void client.removeChannel(channel);
     };
-  }, [supabaseEnabled, authenticated, loadEmployeeData]);
+  }, [supabaseEnabled, authenticated, loadEmployeeData, replayOfflineQueue]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -504,17 +595,36 @@ export function EmployeePortalClient() {
         showToast(`Marked ${status.replace("_", " ")} for today!`);
         return;
       }
-      const client = createBrowserSupabaseClient();
-      if (!client) return;
-      const { error } = await client.from("employee_attendance").insert({
+      const payload = {
         employee_id: bundle.profile.id,
         attendance_date: todayStr,
         status,
         check_in_time: nowTime,
-      });
+      };
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        queueOfflineAction({
+          id: crypto.randomUUID(),
+          idempotencyKey: `attendance:${bundle.profile.id}:${todayStr}`,
+          type: "attendance_check_in",
+          payload,
+        });
+        showToast("Offline: attendance queued and will sync automatically when online.");
+        return;
+      }
+      const client = createBrowserSupabaseClient();
+      if (!client) return;
+      const { error } = await client.from("employee_attendance").insert(payload);
       if (error) {
         if (error.code === "23505") {
           showToast("Attendance already recorded for today.");
+        } else if (isRetryableError(error)) {
+          queueOfflineAction({
+            id: crypto.randomUUID(),
+            idempotencyKey: `attendance:${bundle.profile.id}:${todayStr}`,
+            type: "attendance_check_in",
+            payload,
+          });
+          showToast("Network unstable: attendance queued for auto-sync.");
         } else {
           setSyncError(formatSupabaseError(error));
         }
@@ -1120,6 +1230,18 @@ export function EmployeePortalClient() {
             <WifiOff className="h-4 w-4 shrink-0" /> Device is offline. Reconnect to sync changes to Supabase.
           </div>
         )}
+        {pendingQueueCount > 0 && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 flex items-center justify-between gap-2">
+            <span><strong>{pendingQueueCount}</strong> offline update(s) waiting to sync.</span>
+            <button
+              type="button"
+              onClick={() => void (async () => { await replayOfflineQueue(); await loadEmployeeData(); })()}
+              className="font-bold underline text-[#0E47A1]"
+            >
+              Sync Now
+            </button>
+          </div>
+        )}
         {syncError && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 flex items-start justify-between gap-2">
             <span>{syncError}</span>
@@ -1168,7 +1290,14 @@ export function EmployeePortalClient() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setActiveModule(item.id)}
+                      onClick={() => {
+                        if (item.id === "profile") {
+                          setActiveModule(null);
+                          setTab("profile");
+                        } else {
+                          setActiveModule(item.id);
+                        }
+                      }}
                       className="flex flex-col items-center rounded-2xl border border-slate-100 bg-slate-50/70 p-3 text-center transition-all hover:border-blue-200 hover:bg-blue-50/70 active:scale-[0.98]"
                     >
                       <span className={`flex h-11 w-11 items-center justify-center rounded-2xl ${item.tileBg} shadow-sm`}>
