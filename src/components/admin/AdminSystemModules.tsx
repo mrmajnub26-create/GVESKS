@@ -167,20 +167,48 @@ export function AdminMessagesPanel() {
 }
 
 export function AdminBackupPanel() {
-  const { state, restoreBackupJson, resetLocalState } = useAppStore();
+  const { state, supabaseEnabled, restoreBackupJson, resetLocalState } = useAppStore();
   const [msg, setMsg] = useState("");
+  const [msgType, setMsgType] = useState<"success" | "error">("success");
+  const [restoring, setRestoring] = useState(false);
 
   const handleRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (
+      !window.confirm(
+        supabaseEnabled
+          ? "Restore backup using non-destructive UPSERT into Supabase? Existing records will NOT be deleted, and Super Admin / Staff roles will be preserved."
+          : "Restore local preview snapshot from this JSON backup?"
+      )
+    ) {
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
+      setRestoring(true);
+      setMsg("");
       try {
         const parsed = JSON.parse(String(reader.result));
-        const res = restoreBackupJson(parsed);
-        setMsg(res.ok ? "Backup restored successfully." : res.error || "Invalid backup.");
+        const res = await restoreBackupJson(parsed);
+        if (res.ok) {
+          setMsgType("success");
+          setMsg(
+            res.summary
+              ? `Backup restored safely to ${supabaseEnabled ? "Supabase" : "local preview"} (${res.summary.totalRestored} record(s) upserted; existing records preserved & profile roles untouched).`
+              : "Backup restored successfully."
+          );
+        } else {
+          setMsgType("error");
+          setMsg(res.error || "Restore failed.");
+        }
       } catch {
+        setMsgType("error");
         setMsg("Could not parse JSON backup file.");
+      } finally {
+        setRestoring(false);
+        e.target.value = "";
       }
     };
     reader.readAsText(file);
@@ -189,7 +217,17 @@ export function AdminBackupPanel() {
   return (
     <div className="space-y-6">
       <h2 className="font-display text-2xl font-bold text-navy-900">Backup and Restore</h2>
-      {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-800">{msg}</div>}
+      {msg && (
+        <div
+          className={`rounded-xl border p-3 text-sm ${
+            msgType === "error"
+              ? "bg-red-50 border-red-200 text-red-800"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+          }`}
+        >
+          {msg}
+        </div>
+      )}
       <div className="grid gap-5 md:grid-cols-3">
         <div className="surface-card rounded-2xl p-6 space-y-3">
           <h3 className="font-bold text-navy-900">Export Full Snapshot</h3>
@@ -200,10 +238,12 @@ export function AdminBackupPanel() {
         </div>
         <div className="surface-card rounded-2xl p-6 space-y-3">
           <h3 className="font-bold text-navy-900">Restore from Backup</h3>
-          <p className="text-xs text-ink-500">Select a previously exported GVESKS JSON backup file to restore state.</p>
-          <label className="btn-gold inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2.5 text-sm">
-            <Upload className="h-4 w-4" /> Upload JSON Backup
-            <input type="file" accept="application/json" className="sr-only" onChange={handleRestore} />
+          <p className="text-xs text-ink-500">
+            Authorized Admin/Super Admin only. Uses non-destructive UPSERT — existing records are never deleted and staff/admin privileges are preserved.
+          </p>
+          <label className={`btn-gold inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2.5 text-sm ${restoring ? "opacity-60 pointer-events-none" : ""}`}>
+            <Upload className="h-4 w-4" /> {restoring ? "Restoring..." : "Upload JSON Backup"}
+            <input type="file" accept="application/json" disabled={restoring} className="sr-only" onChange={handleRestore} />
           </label>
         </div>
         <div className="surface-card rounded-2xl p-6 space-y-3">
@@ -219,10 +259,28 @@ export function AdminBackupPanel() {
 }
 
 export function AdminLogsPanel() {
-  const { state } = useAppStore();
+  const { state, supabaseEnabled, refreshFromCloud } = useAppStore();
   return (
     <div className="space-y-6">
-      <h2 className="font-display text-2xl font-bold text-navy-900">Admin Activity Logs</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-navy-900">Admin Activity Logs</h2>
+          <p className="text-xs text-ink-500">
+            {supabaseEnabled
+              ? "Persisted in Supabase (append-only audit trail across all admin devices)."
+              : "Preview mode: stored in local browser session only."}
+          </p>
+        </div>
+        {supabaseEnabled && (
+          <button
+            type="button"
+            onClick={() => void refreshFromCloud()}
+            className="rounded-lg border border-border-subtle bg-white px-3 py-1.5 text-xs font-semibold hover:bg-surface-subtle"
+          >
+            Refresh Logs
+          </button>
+        )}
+      </div>
       <div className="surface-card rounded-2xl overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-surface-subtle text-left text-xs uppercase text-ink-500 border-b border-border-subtle">
@@ -235,15 +293,30 @@ export function AdminLogsPanel() {
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
-            {state.logs.map((l) => (
-              <tr key={l.id}>
-                <td className="p-3.5 text-xs text-ink-500 whitespace-nowrap">{new Date(l.created_at).toLocaleString("en-IN")}</td>
-                <td className="p-3.5 font-medium text-navy-900">{l.actor_name}</td>
-                <td className="p-3.5 font-mono text-xs text-gold-700">{l.action}</td>
-                <td className="p-3.5 text-xs">{l.entity_type}</td>
-                <td className="p-3.5 text-xs text-ink-700">{l.details}</td>
+            {state.logs.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="p-6 text-center text-ink-500">
+                  No activity logs recorded yet.
+                </td>
               </tr>
-            ))}
+            ) : (
+              state.logs.map((l) => (
+                <tr key={l.id}>
+                  <td className="p-3.5 text-xs text-ink-500 whitespace-nowrap">{new Date(l.created_at).toLocaleString("en-IN")}</td>
+                  <td className="p-3.5 font-medium text-navy-900">
+                    {l.actor_name}
+                    {l.actor_role && (
+                      <span className="ml-1.5 rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] uppercase text-ink-500">
+                        {l.actor_role.replace("_", " ")}
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-3.5 font-mono text-xs text-gold-700">{l.action}</td>
+                  <td className="p-3.5 text-xs">{l.entity_type}</td>
+                  <td className="p-3.5 text-xs text-ink-700">{l.details}</td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

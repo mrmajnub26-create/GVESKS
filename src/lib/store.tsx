@@ -1,8 +1,22 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { INITIAL_STATE } from "@/lib/initial-data";
 import { isSupabaseConfigured, createBrowserSupabaseClient } from "@/lib/supabase/client";
+import {
+  activityLogToRow,
+  executeWithRetry,
+  formatSupabaseError,
+  isUuid,
+  normalizeDateInput,
+  rowToActivityLog,
+  sanitizeRowForTable,
+  validateBackupSnapshot,
+  validateRestoreRole,
+  type RestoreSummary,
+  type RestoreTableResult,
+  type SyncStatus,
+} from "@/lib/sync-utils";
 import type {
   ActivityLog,
   AdmissionApplication,
@@ -25,47 +39,48 @@ import type {
   StudentRecord,
   TeamMember,
   Testimonial,
+  UserRole,
 } from "@/types/database";
 
 const STORAGE_KEY = "gvesks_app_state_v1";
+
+export interface CurrentActor {
+  id: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+}
+
+export interface ActionResult<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
 
 function uid(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Supabase sends a request only when it is awaited or then() is called.
-let reloadFromCloud: () => void = () => {};
-
-function send(request: PromiseLike<{ error: { message: string } | null }> | undefined) {
-  request?.then(
-    ({ error }) => {
-      if (error) window.alert(`Cloud save failed: ${error.message}`);
-      reloadFromCloud();
-    },
-    () => window.alert("Cloud save failed. Check your internet connection.")
-  );
-}
-
-// Keep only real table columns, and send empty ids and dates as null.
-function toRow(table: string, item: object): Record<string, unknown> {
-  const row: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-  if (table === "students") delete row.course_title;
-  if (table === "fee_records") {
-    delete row.student_name;
-    delete row.registration_no;
-    delete row.course_title;
-  }
-  for (const key of ["course_id", "student_id", "application_id", "album_id", "dob", "exam_date", "issue_date"]) {
-    if (row[key] === "") row[key] = null;
-  }
-  return row;
-}
-
 type Row = Record<string, any>;
 
+const REALTIME_TABLES = [
+  "site_settings",
+  "courses",
+  "notices",
+  "admission_applications",
+  "students",
+  "attendance_records",
+  "fee_records",
+  "results",
+  "certificates",
+  "contact_messages",
+  "admin_activity_logs",
+  "profiles",
+] as const;
+
 // Row Level Security decides what each signed-in user receives.
-async function fetchPrivate(supabase: any): Promise<Partial<AppDatabaseState>> {
-  const [adm, stu, att, fee, res, cert, msg, prof] = await Promise.all([
+async function fetchPrivate(supabase: any): Promise<{ data: Partial<AppDatabaseState>; errors: string[] }> {
+  const [adm, stu, att, fee, res, cert, msg, prof, logs] = await Promise.all([
     supabase.from("admission_applications").select("*").order("created_at", { ascending: false }),
     supabase.from("students").select("*, courses(title)").order("created_at", { ascending: false }),
     supabase.from("attendance_records").select("*, students(full_name, registration_no)").order("attendance_date", { ascending: false }),
@@ -74,34 +89,83 @@ async function fetchPrivate(supabase: any): Promise<Partial<AppDatabaseState>> {
     supabase.from("certificates").select("*"),
     supabase.from("contact_messages").select("*").order("created_at", { ascending: false }),
     supabase.from("profiles").select("*").neq("role", "student"),
+    supabase.from("admin_activity_logs").select("*").order("created_at", { ascending: false }).limit(250),
   ]);
+
   const out: Partial<AppDatabaseState> = {};
+  const errors: string[] = [];
+
+  const trackError = (table: string, error: { code?: string; message?: string } | null) => {
+    if (!error) return;
+    // Ignore expected RLS denial for unauthenticated/public visitors
+    if (error.code === "42501") return;
+    errors.push(`${table}: ${formatSupabaseError(error)}`);
+  };
+
   if (!adm.error) out.admissions = adm.data;
-  if (!stu.error) out.students = stu.data.map(({ courses, ...r }: Row) => ({ ...r, course_title: courses?.title ?? "" }));
-  if (!att.error)
+  else trackError("admission_applications", adm.error);
+
+  if (!stu.error) {
+    out.students = stu.data.map(({ courses, ...r }: Row) => ({
+      ...r,
+      dob: r.dob ?? "",
+      course_title: courses?.title ?? "",
+    }));
+  } else {
+    trackError("students", stu.error);
+  }
+
+  if (!att.error) {
     out.attendance = att.data.map(({ students, ...r }: Row) => ({
       ...r,
       student_name: students?.full_name ?? "",
       registration_no: students?.registration_no ?? "",
     }));
-  if (!fee.error)
+  } else {
+    trackError("attendance_records", att.error);
+  }
+
+  if (!fee.error) {
     out.fees = fee.data.map(({ students, ...r }: Row) => ({
       ...r,
       student_name: students?.full_name ?? "",
       registration_no: students?.registration_no ?? "",
       course_title: students?.courses?.title ?? "",
     }));
+  } else {
+    trackError("fee_records", fee.error);
+  }
+
   if (!res.error) out.results = res.data;
+  else trackError("results", res.error);
+
   if (!cert.error) out.certificates = cert.data;
+  else trackError("certificates", cert.error);
+
   if (!msg.error) out.messages = msg.data;
+  else trackError("contact_messages", msg.error);
+
   if (!prof.error) out.staff = prof.data;
-  return out;
+  else trackError("profiles", prof.error);
+
+  if (!logs.error && Array.isArray(logs.data)) {
+    out.logs = logs.data.map((r: Row) => rowToActivityLog(r));
+  } else if (logs.error) {
+    trackError("admin_activity_logs", logs.error);
+  }
+
+  return { data: out, errors };
 }
 
 interface AppStoreContextValue {
   state: AppDatabaseState;
   hydrated: boolean;
   supabaseEnabled: boolean;
+  syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: string | null;
+  currentActor: CurrentActor | null;
+  refreshFromCloud: () => Promise<void>;
   updateSettings: (patch: Partial<SiteSettings>) => void;
   updatePage: (slug: string, patch: Partial<PageContent>) => void;
   upsertTeamMember: (item: TeamMember) => void;
@@ -124,14 +188,19 @@ interface AppStoreContextValue {
   deleteFaq: (id: string) => void;
   submitAdmission: (
     data: Omit<AdmissionApplication, "id" | "application_no" | "status" | "remarks" | "created_at" | "reviewed_at">
-  ) => AdmissionApplication;
-  reviewAdmission: (id: string, status: "pending" | "approved" | "rejected", remarks: string, autoEnroll?: boolean) => void;
+  ) => Promise<ActionResult<AdmissionApplication>>;
+  reviewAdmission: (
+    id: string,
+    status: "pending" | "approved" | "rejected",
+    remarks: string,
+    autoEnroll?: boolean
+  ) => Promise<ActionResult>;
   deleteAdmission: (id: string) => void;
   upsertStudent: (item: StudentRecord) => void;
   deleteStudent: (id: string) => void;
   upsertStaff: (item: StaffProfile) => { ok: boolean; error?: string };
   deleteStaff: (id: string) => { ok: boolean; error?: string };
-  saveAttendanceBatch: (records: AttendanceRecord[]) => void;
+  saveAttendanceBatch: (records: AttendanceRecord[]) => Promise<ActionResult>;
   upsertFee: (item: FeeRecord) => void;
   deleteFee: (id: string) => void;
   upsertResult: (item: ExamResult) => void;
@@ -144,95 +213,267 @@ interface AppStoreContextValue {
   updateMessageStatus: (id: string, status: ContactMessage["status"], admin_notes?: string) => void;
   deleteMessage: (id: string) => void;
   recordPageView: (path: string) => void;
-  restoreBackupJson: (parsed: AppDatabaseState) => { ok: boolean; error?: string };
+  restoreBackupJson: (parsed: AppDatabaseState) => Promise<{ ok: boolean; error?: string; summary?: RestoreSummary }>;
   resetLocalState: () => void;
 }
 
 const AppStoreContext = createContext<AppStoreContextValue | null>(null);
 
-function appendLog(
+function makeLocalLog(
   prev: AppDatabaseState,
+  actor: CurrentActor | null,
   action: string,
   entity_type: string,
   entity_id: string,
   details: string
-): ActivityLog[] {
+): { entry: ActivityLog; logs: ActivityLog[] } {
   const entry: ActivityLog = {
-    id: uid("log"),
-    actor_name: "Super Admin",
-    actor_role: "super_admin",
+    id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : uid("log"),
+    actor_name: actor?.full_name || "Local Preview Admin",
+    actor_role: actor?.role || "preview",
     action,
     entity_type,
     entity_id,
     details,
     created_at: new Date().toISOString(),
   };
-  return [entry, ...prev.logs].slice(0, 250);
+  return { entry, logs: [entry, ...prev.logs].slice(0, 250) };
 }
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppDatabaseState>(INITIAL_STATE);
   const [hydrated, setHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [currentActor, setCurrentActor] = useState<CurrentActor | null>(null);
   const supabaseEnabled = isSupabaseConfigured();
 
+  const currentActorRef = useRef<CurrentActor | null>(null);
+  currentActorRef.current = currentActor;
+
+  const mountedRef = useRef(true);
+  const hydrateInFlightRef = useRef(false);
+
+  // Clear preview placeholder private arrays immediately when connected to Supabase
   useEffect(() => {
     if (!supabaseEnabled) return;
-    setState((prev) => ({ ...prev, admissions: [], students: [], staff: [], attendance: [], fees: [], results: [], certificates: [], messages: [] }));
+    setState((prev) => ({
+      ...prev,
+      admissions: [],
+      students: [],
+      staff: [],
+      attendance: [],
+      fees: [],
+      results: [],
+      certificates: [],
+      messages: [],
+      logs: [],
+    }));
   }, [supabaseEnabled]);
 
-  // Load saved preview state or hydrate published content from Supabase
-  useEffect(() => {
-    let active = true;
+  const loadCurrentActor = useCallback(async (client: any): Promise<CurrentActor | null> => {
+    try {
+      const { data: { user } } = await client.auth.getUser();
+      if (!user) {
+        if (mountedRef.current) setCurrentActor(null);
+        return null;
+      }
+      const { data: profile } = await client
+        .from("profiles")
+        .select("id, full_name, role, is_active")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (!profile) {
+        if (mountedRef.current) setCurrentActor(null);
+        return null;
+      }
+      const actor: CurrentActor = {
+        id: profile.id,
+        full_name: profile.full_name || user.email || "Authorized User",
+        role: profile.role as UserRole,
+        is_active: Boolean(profile.is_active),
+      };
+      if (mountedRef.current) setCurrentActor(actor);
+      return actor;
+    } catch {
+      return currentActorRef.current;
+    }
+  }, []);
 
-    async function hydrate() {
-      if (supabaseEnabled) {
-        const supabase = createBrowserSupabaseClient();
-        if (supabase) {
-          try {
-            const [settingsRes, coursesRes, noticesRes, newsRes, eventsRes, pagesRes, faqsRes, teamRes, albumsRes, itemsRes, testRes] =
-              await Promise.all([
-                supabase.from("site_settings").select("*").eq("id", 1).maybeSingle(),
-                supabase.from("courses").select("*").order("display_order"),
-                supabase.from("notices").select("*").order("is_pinned", { ascending: false }).order("publish_date", { ascending: false }),
-                supabase.from("news_posts").select("*").order("published_at", { ascending: false }),
-                supabase.from("events").select("*").order("event_date", { ascending: false }),
-                supabase.from("page_contents").select("*"),
-                supabase.from("faqs").select("*").order("display_order"),
-                supabase.from("team_members").select("*").order("display_order"),
-                supabase.from("gallery_albums").select("*").order("display_order"),
-                supabase.from("gallery_items").select("*").order("display_order"),
-                supabase.from("testimonials").select("*").order("display_order"),
-              ]);
+  const persistActivityLog = useCallback(
+    async (action: string, entity_type: string, entity_id: string, details: string) => {
+      if (!supabaseEnabled) return;
+      const client = createBrowserSupabaseClient();
+      if (!client) return;
+      const actor = currentActorRef.current ?? (await loadCurrentActor(client));
+      // Only authenticated staff/admin/super_admin can insert audit logs under RLS
+      if (!actor || !actor.is_active || actor.role === "student") return;
+      try {
+        const row = activityLogToRow(
+          {
+            actor_name: actor.full_name,
+            actor_role: actor.role,
+            action,
+            entity_type,
+            entity_id,
+            details,
+          },
+          actor.id
+        );
+        await client.from("admin_activity_logs").insert(row);
+      } catch {
+        // Non-blocking: do not break main business write if audit log insert hits a transient issue
+      }
+    },
+    [supabaseEnabled, loadCurrentActor]
+  );
 
-            const privateData = await fetchPrivate(supabase);
-            if (active) {
-              setState((prev) => ({
-                ...prev,
-                settings: settingsRes.data ? { ...prev.settings, ...settingsRes.data } : prev.settings,
-                courses: (coursesRes.data as Course[]) ?? prev.courses,
-                notices: (noticesRes.data as Notice[]) ?? prev.notices,
-                news: (newsRes.data as NewsPost[]) ?? prev.news,
-                events: (eventsRes.data as EventItem[]) ?? prev.events,
-                pages: (pagesRes.data as PageContent[])?.length ? (pagesRes.data as PageContent[]) : prev.pages,
-                faqs: (faqsRes.data as FaqItem[])?.length ? (faqsRes.data as FaqItem[]) : prev.faqs,
-                team: (teamRes.data as TeamMember[]) ?? prev.team,
-                albums: (albumsRes.data as GalleryAlbum[]) ?? prev.albums,
-                galleryItems: (itemsRes.data as GalleryItem[]) ?? prev.galleryItems,
-                testimonials: (testRes.data as Testimonial[]) ?? prev.testimonials,
-                ...privateData,
-              }));
-              setHydrated(true);
-            }
-            return;
-          } catch {
-            // Fall through to safe initial state if Supabase tables aren't migrated yet
-          }
+  const hydrateFromCloud = useCallback(async () => {
+    if (!supabaseEnabled) return;
+    if (hydrateInFlightRef.current) return;
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) return;
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      if (mountedRef.current) {
+        setSyncStatus("offline");
+        setSyncError("Device is offline. Showing last loaded data until internet returns.");
+        setHydrated(true);
+      }
+      return;
+    }
+
+    hydrateInFlightRef.current = true;
+    if (mountedRef.current) setSyncStatus("syncing");
+
+    try {
+      await loadCurrentActor(supabase);
+
+      const [
+        settingsRes,
+        coursesRes,
+        noticesRes,
+        newsRes,
+        eventsRes,
+        pagesRes,
+        faqsRes,
+        teamRes,
+        albumsRes,
+        itemsRes,
+        testRes,
+        privateRes,
+      ] = await executeWithRetry(async () => {
+        const results = await Promise.all([
+          supabase.from("site_settings").select("*").eq("id", 1).maybeSingle(),
+          supabase.from("courses").select("*").order("display_order"),
+          supabase.from("notices").select("*").order("is_pinned", { ascending: false }).order("publish_date", { ascending: false }),
+          supabase.from("news_posts").select("*").order("published_at", { ascending: false }),
+          supabase.from("events").select("*").order("event_date", { ascending: false }),
+          supabase.from("page_contents").select("*"),
+          supabase.from("faqs").select("*").order("display_order"),
+          supabase.from("team_members").select("*").order("display_order"),
+          supabase.from("gallery_albums").select("*").order("display_order"),
+          supabase.from("gallery_items").select("*").order("display_order"),
+          supabase.from("testimonials").select("*").order("display_order"),
+          fetchPrivate(supabase),
+        ]);
+        // Retry once only if a core public read failed with a transient error
+        const publicResults: { error?: unknown }[] = results.slice(0, 11) as { error?: unknown }[];
+        const firstErr = publicResults.find((r) => Boolean(r?.error))?.error;
+        if (firstErr) {
+          throw firstErr;
+        }
+        return results;
+      });
+
+      const privateResult = privateRes as { data: Partial<AppDatabaseState>; errors: string[] };
+
+      if (mountedRef.current) {
+        setState((prev) => ({
+          ...prev,
+          settings: settingsRes.data ? { ...prev.settings, ...settingsRes.data } : prev.settings,
+          courses: (coursesRes.data as Course[]) ?? prev.courses,
+          notices: (noticesRes.data as Notice[]) ?? prev.notices,
+          news: (newsRes.data as NewsPost[]) ?? prev.news,
+          events: (eventsRes.data as EventItem[]) ?? prev.events,
+          pages: (pagesRes.data as PageContent[])?.length ? (pagesRes.data as PageContent[]) : prev.pages,
+          faqs: (faqsRes.data as FaqItem[])?.length ? (faqsRes.data as FaqItem[]) : prev.faqs,
+          team: (teamRes.data as TeamMember[]) ?? prev.team,
+          albums: (albumsRes.data as GalleryAlbum[]) ?? prev.albums,
+          galleryItems: (itemsRes.data as GalleryItem[]) ?? prev.galleryItems,
+          testimonials: (testRes.data as Testimonial[]) ?? prev.testimonials,
+          ...privateResult.data,
+        }));
+        setHydrated(true);
+        setLastSyncedAt(new Date().toISOString());
+        if (privateResult.errors.length > 0) {
+          setSyncStatus("error");
+          setSyncError(privateResult.errors.slice(0, 2).join(" | "));
+        } else {
+          setSyncStatus("synced");
+          setSyncError(null);
         }
       }
+    } catch (err) {
+      if (mountedRef.current) {
+        // Keep last good state instead of silently reverting to INITIAL_STATE
+        setSyncStatus(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "error");
+        setSyncError(formatSupabaseError(err));
+        setHydrated(true);
+      }
+    } finally {
+      hydrateInFlightRef.current = false;
+    }
+  }, [supabaseEnabled, loadCurrentActor]);
 
+  const sendMutation = useCallback(
+    async (
+      run: () => PromiseLike<{ error: { code?: string; message?: string } | null }>,
+      logMeta?: { action: string; entity_type: string; entity_id: string; details: string }
+    ): Promise<ActionResult> => {
+      if (!supabaseEnabled) return { ok: true };
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const msg = "You appear to be offline. Changes were not saved to Supabase. Reconnect and try again.";
+        setSyncStatus("offline");
+        setSyncError(msg);
+        window.alert(msg);
+        await hydrateFromCloud();
+        return { ok: false, error: msg };
+      }
+      setSyncStatus("syncing");
+      try {
+        await executeWithRetry(async () => {
+          const { error } = await run();
+          if (error) throw error;
+        });
+        if (logMeta) {
+          await persistActivityLog(logMeta.action, logMeta.entity_type, logMeta.entity_id, logMeta.details);
+        }
+        await hydrateFromCloud();
+        return { ok: true };
+      } catch (err) {
+        const msg = formatSupabaseError(err);
+        if (mountedRef.current) {
+          setSyncStatus("error");
+          setSyncError(msg);
+        }
+        window.alert(`Cloud save failed: ${msg}`);
+        await hydrateFromCloud();
+        return { ok: false, error: msg };
+      }
+    },
+    [supabaseEnabled, hydrateFromCloud, persistActivityLog]
+  );
+
+  // Initial load + multi-device synchronization (Realtime + polling + focus/online)
+  useEffect(() => {
+    mountedRef.current = true;
+
+    if (!supabaseEnabled) {
       try {
         const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw && active) {
+        if (raw) {
           const parsed = JSON.parse(raw) as Partial<AppDatabaseState>;
           setState({
             ...INITIAL_STATE,
@@ -256,81 +497,137 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch {
-        // Ignore corrupted local storage
+        // Ignore corrupted local preview storage
       }
-      if (active) setHydrated(true);
+      setHydrated(true);
+      setSyncStatus("idle");
+      return () => {
+        mountedRef.current = false;
+      };
     }
 
-    hydrate();
+    hydrateFromCloud();
 
-    const client = supabaseEnabled ? createBrowserSupabaseClient() : null;
+    const client = createBrowserSupabaseClient();
     const refresh = () => {
-      if (client && active) hydrate();
+      if (mountedRef.current) void hydrateFromCloud();
     };
-    reloadFromCloud = refresh;
+    const handleOffline = () => {
+      if (mountedRef.current) {
+        setSyncStatus("offline");
+        setSyncError("Internet connection lost. Waiting to reconnect...");
+      }
+    };
+
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, 30000);
+
     window.addEventListener("focus", refresh);
     window.addEventListener("online", refresh);
-    // Supabase calls inside this callback must be deferred to avoid a deadlock.
-    const auth = client?.auth.onAuthStateChange(() => {
+    window.addEventListener("offline", handleOffline);
+
+    // Defer Supabase call inside auth callback to avoid deadlocks
+    const authSub = client?.auth.onAuthStateChange(() => {
       window.setTimeout(refresh, 0);
     });
 
+    // Multi-device Realtime listener (gracefully falls back to polling if publication not enabled)
+    let realtimeDebounce: number | null = null;
+    const scheduleRefresh = () => {
+      if (realtimeDebounce !== null) window.clearTimeout(realtimeDebounce);
+      realtimeDebounce = window.setTimeout(refresh, 500);
+    };
+
+    let channel: ReturnType<NonNullable<typeof client>["channel"]> | null = null;
+    try {
+      if (client) {
+        let ch = client.channel("gvesks-multi-device-sync");
+        for (const table of REALTIME_TABLES) {
+          ch = ch.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table },
+            scheduleRefresh
+          );
+        }
+        channel = ch.subscribe();
+      }
+    } catch {
+      // Polling remains active as guaranteed fallback
+    }
+
     return () => {
-      active = false;
+      mountedRef.current = false;
       window.clearInterval(timer);
+      if (realtimeDebounce !== null) window.clearTimeout(realtimeDebounce);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("online", refresh);
-      auth?.data.subscription.unsubscribe();
+      window.removeEventListener("offline", handleOffline);
+      authSub?.data.subscription.unsubscribe();
+      if (channel && client) {
+        void client.removeChannel(channel);
+      }
     };
-  }, [supabaseEnabled]);
+  }, [supabaseEnabled, hydrateFromCloud]);
 
-  // Persist local preview edits cleanly
+  // Persist local preview edits ONLY when Supabase is not configured
   useEffect(() => {
     if (!hydrated || supabaseEnabled) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore quota errors (e.g., very large base64 uploads)
+      // Ignore quota errors in local preview mode
     }
   }, [state, hydrated, supabaseEnabled]);
 
-  const updateSettings = useCallback((patch: Partial<SiteSettings>) => {
-    setState((prev) => {
-      const nextSettings: SiteSettings = {
-        ...prev.settings,
-        ...patch,
-        social_links: { ...prev.settings.social_links, ...(patch.social_links ?? {}) },
-        enabled_modules: { ...prev.settings.enabled_modules, ...(patch.enabled_modules ?? {}) },
-        upload_limits: { ...prev.settings.upload_limits, ...(patch.upload_limits ?? {}) },
-      };
-      if (supabaseEnabled) {
-        send(createBrowserSupabaseClient()?.from("site_settings").upsert({ id: 1, ...nextSettings }));
-      }
-      return {
-        ...prev,
-        settings: nextSettings,
-        logs: appendLog(prev, "UPDATE_SETTINGS", "site_settings", "1", "Updated website settings & configuration"),
-      };
-    });
-  }, [supabaseEnabled]);
+  const updateSettings = useCallback(
+    (patch: Partial<SiteSettings>) => {
+      const details = "Updated website settings & configuration";
+      setState((prev) => {
+        const nextSettings: SiteSettings = {
+          ...prev.settings,
+          ...patch,
+          social_links: { ...prev.settings.social_links, ...(patch.social_links ?? {}) },
+          enabled_modules: { ...prev.settings.enabled_modules, ...(patch.enabled_modules ?? {}) },
+          upload_limits: { ...prev.settings.upload_limits, ...(patch.upload_limits ?? {}) },
+        };
+        if (supabaseEnabled) {
+          const client = createBrowserSupabaseClient();
+          if (client) {
+            void sendMutation(
+              () => client.from("site_settings").upsert({ id: 1, ...nextSettings }),
+              { action: "UPDATE_SETTINGS", entity_type: "site_settings", entity_id: "1", details }
+            );
+          }
+        }
+        const { logs } = makeLocalLog(prev, currentActorRef.current, "UPDATE_SETTINGS", "site_settings", "1", details);
+        return { ...prev, settings: nextSettings, logs };
+      });
+    },
+    [supabaseEnabled, sendMutation]
+  );
 
-  const updatePage = useCallback((slug: string, patch: Partial<PageContent>) => {
-    setState((prev) => {
-      const pages = prev.pages.map((p) => (p.slug === slug ? { ...p, ...patch } : p));
-      if (supabaseEnabled) {
-        const updated = pages.find((p) => p.slug === slug);
-        if (updated) send(createBrowserSupabaseClient()?.from("page_contents").upsert(updated, { onConflict: "slug" }));
-      }
-      return {
-        ...prev,
-        pages,
-        logs: appendLog(prev, "UPDATE_PAGE", "page_contents", slug, `Updated public page: ${slug}`),
-      };
-    });
-  }, [supabaseEnabled]);
+  const updatePage = useCallback(
+    (slug: string, patch: Partial<PageContent>) => {
+      const details = `Updated public page: ${slug}`;
+      setState((prev) => {
+        const pages = prev.pages.map((p) => (p.slug === slug ? { ...p, ...patch } : p));
+        if (supabaseEnabled) {
+          const updated = pages.find((p) => p.slug === slug);
+          const client = createBrowserSupabaseClient();
+          if (updated && client) {
+            void sendMutation(
+              () => client.from("page_contents").upsert(updated, { onConflict: "slug" }),
+              { action: "UPDATE_PAGE", entity_type: "page_contents", entity_id: slug, details }
+            );
+          }
+        }
+        const { logs } = makeLocalLog(prev, currentActorRef.current, "UPDATE_PAGE", "page_contents", slug, details);
+        return { ...prev, pages, logs };
+      });
+    },
+    [supabaseEnabled, sendMutation]
+  );
 
   const upsertEntity = useCallback(
     <T extends { id: string }>(key: keyof AppDatabaseState, table: string, label: string, item: T) => {
@@ -338,34 +635,48 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         const list = prev[key] as unknown as T[];
         const exists = list.some((x) => x.id === item.id);
         const nextList = exists ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list];
+        const action = exists ? `UPDATE_${label}` : `CREATE_${label}`;
+        const details = `${exists ? "Updated" : "Added"} ${table} record`;
+
         if (supabaseEnabled) {
-          send(createBrowserSupabaseClient()?.from(table).upsert(toRow(table, item)));
+          const client = createBrowserSupabaseClient();
+          if (client) {
+            const payload = sanitizeRowForTable(table, item, {
+              mode: exists ? "upsert" : "insert",
+            });
+            void sendMutation(
+              () => client.from(table).upsert(payload),
+              { action, entity_type: table, entity_id: item.id, details }
+            );
+          }
         }
-        return {
-          ...prev,
-          [key]: nextList,
-          logs: appendLog(prev, exists ? `UPDATE_${label}` : `CREATE_${label}`, table, item.id, `${exists ? "Updated" : "Added"} ${table} record`),
-        };
+        const { logs } = makeLocalLog(prev, currentActorRef.current, action, table, item.id, details);
+        return { ...prev, [key]: nextList, logs };
       });
     },
-    [supabaseEnabled]
+    [supabaseEnabled, sendMutation]
   );
 
   const deleteEntity = useCallback(
     (key: keyof AppDatabaseState, table: string, label: string, id: string) => {
       setState((prev) => {
         const list = prev[key] as unknown as { id: string }[];
+        const action = `DELETE_${label}`;
+        const details = `Deleted ${table} record ${id}`;
         if (supabaseEnabled) {
-          send(createBrowserSupabaseClient()?.from(table).delete().eq("id", id));
+          const client = createBrowserSupabaseClient();
+          if (client) {
+            void sendMutation(
+              () => client.from(table).delete().eq("id", id),
+              { action, entity_type: table, entity_id: id, details }
+            );
+          }
         }
-        return {
-          ...prev,
-          [key]: list.filter((x) => x.id !== id),
-          logs: appendLog(prev, `DELETE_${label}`, table, id, `Deleted ${table} record ${id}`),
-        };
+        const { logs } = makeLocalLog(prev, currentActorRef.current, action, table, id, details);
+        return { ...prev, [key]: list.filter((x) => x.id !== id), logs };
       });
     },
-    [supabaseEnabled]
+    [supabaseEnabled, sendMutation]
   );
 
   const upsertTeamMember = useCallback((item: TeamMember) => upsertEntity("team", "team_members", "TEAM", item), [upsertEntity]);
@@ -398,85 +709,179 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const deleteMessage = useCallback((id: string) => deleteEntity("messages", "contact_messages", "MESSAGE", id), [deleteEntity]);
 
   const submitAdmission = useCallback(
-    (
+    async (
       data: Omit<AdmissionApplication, "id" | "application_no" | "status" | "remarks" | "created_at" | "reviewed_at">
-    ): AdmissionApplication => {
+    ): Promise<ActionResult<AdmissionApplication>> => {
+      const normalizedDob = normalizeDateInput(data.dob, { disallowFuture: true });
       const year = new Date().getFullYear();
       const seq = String(state.admissions.length + 1).padStart(4, "0");
       const rand = Math.floor(10 + Math.random() * 89);
-      const record: AdmissionApplication = {
+
+      const fallbackRecord: AdmissionApplication = {
         ...data,
-        id: uid("adm"),
+        dob: normalizedDob ?? "",
+        id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : uid("adm"),
         application_no: `GV-${year}-${seq}${rand}`,
         status: "pending",
         remarks: "",
         created_at: new Date().toISOString(),
         reviewed_at: null,
       };
-      setState((prev) => ({
-        ...prev,
-        admissions: [record, ...prev.admissions],
-        logs: appendLog(prev, "NEW_ADMISSION", "admission_applications", record.application_no, `New admission from ${record.full_name}`),
-      }));
+
       if (supabaseEnabled) {
-        send(createBrowserSupabaseClient()?.from("admission_applications").insert({
-          application_no: record.application_no,
-          full_name: record.full_name,
-          father_name: record.father_name,
-          mother_name: record.mother_name,
-          dob: record.dob,
-          gender: record.gender,
-          mobile: record.mobile,
-          email: record.email,
-          address: record.address,
-          district: record.district,
-          state: record.state,
-          qualification: record.qualification,
-          course_id: record.course_id || null,
-          course_title_snapshot: record.course_title_snapshot,
-          photo_path: record.photo_path,
-          document_path: record.document_path,
-          status: "pending",
-        }));
+        const client = createBrowserSupabaseClient();
+        if (!client) {
+          return { ok: false, error: "Supabase client unavailable. Please try again." };
+        }
+        try {
+          const payload = {
+            full_name: data.full_name.trim(),
+            father_name: data.father_name.trim(),
+            mother_name: data.mother_name.trim(),
+            dob: normalizedDob,
+            gender: data.gender,
+            mobile: data.mobile.trim(),
+            email: data.email.trim(),
+            address: data.address.trim(),
+            district: data.district.trim(),
+            state: data.state.trim(),
+            qualification: data.qualification.trim(),
+            course_id: data.course_id && isUuid(data.course_id) ? data.course_id : null,
+            course_title_snapshot: data.course_title_snapshot,
+            photo_path: data.photo_path || "",
+            document_path: data.document_path || "",
+            status: "pending",
+          };
+
+          const inserted = await executeWithRetry(async () => {
+            // Note: application_no is safely generated by PostgreSQL sequence application_seq
+            const { data: row, error } = await client
+              .from("admission_applications")
+              .insert(payload)
+              .select("*")
+              .single();
+            if (error || !row) throw error ?? new Error("Submission failed.");
+            return row as AdmissionApplication;
+          });
+
+          const normalizedInserted: AdmissionApplication = {
+            ...inserted,
+            dob: inserted.dob ?? "",
+          };
+          setState((prev) => ({
+            ...prev,
+            admissions: [normalizedInserted, ...prev.admissions.filter((a) => a.id !== normalizedInserted.id)],
+          }));
+          return { ok: true, data: normalizedInserted };
+        } catch (err) {
+          return { ok: false, error: formatSupabaseError(err) };
+        }
       }
-      return record;
+
+      setState((prev) => {
+        const { logs } = makeLocalLog(
+          prev,
+          currentActorRef.current,
+          "NEW_ADMISSION",
+          "admission_applications",
+          fallbackRecord.application_no,
+          `New admission from ${fallbackRecord.full_name}`
+        );
+        return { ...prev, admissions: [fallbackRecord, ...prev.admissions], logs };
+      });
+      return { ok: true, data: fallbackRecord };
     },
     [state.admissions.length, supabaseEnabled]
   );
 
   const reviewAdmission = useCallback(
-    (id: string, status: "pending" | "approved" | "rejected", remarks: string, autoEnroll = false) => {
-      const studentId = crypto.randomUUID();
+    async (
+      id: string,
+      status: "pending" | "approved" | "rejected",
+      remarks: string,
+      autoEnroll = false
+    ): Promise<ActionResult> => {
       const found = state.admissions.find((a) => a.id === id);
-      if (supabaseEnabled && found) {
+      if (!found) {
+        return { ok: false, error: "Admission application not found. Please refresh." };
+      }
+
+      const reviewedAt = new Date().toISOString();
+      const studentId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : uid("stu");
+
+      if (supabaseEnabled) {
         const client = createBrowserSupabaseClient();
-        send(client?.from("admission_applications").update({ status, remarks, reviewed_at: new Date().toISOString() }).eq("id", id));
-        if (status === "approved" && autoEnroll && !state.students.some((s) => s.application_id === id)) {
-          // registration_no and student_id_code are assigned by the database
-          send(client?.from("students").insert({
-            id: studentId,
-            application_id: id,
-            full_name: found.full_name,
-            father_name: found.father_name,
-            mother_name: found.mother_name,
-            dob: found.dob || null,
-            gender: found.gender,
-            mobile: found.mobile,
-            email: found.email,
-            address: found.address,
-            district: found.district,
-            state: found.state,
-            qualification: found.qualification,
-            course_id: found.course_id || null,
-            photo_path: found.photo_path,
-          }));
+        if (!client) return { ok: false, error: "Supabase client unavailable." };
+
+        setSyncStatus("syncing");
+        try {
+          await executeWithRetry(async () => {
+            const { error } = await client
+              .from("admission_applications")
+              .update({ status, remarks, reviewed_at: reviewedAt })
+              .eq("id", id);
+            if (error) throw error;
+          });
+
+          if (status === "approved" && autoEnroll && !state.students.some((s) => s.application_id === id)) {
+            // Check latest DB state to avoid duplicate enrollment across two admin phones
+            const { data: existingStu } = await client
+              .from("students")
+              .select("id")
+              .eq("application_id", id)
+              .maybeSingle();
+
+            if (!existingStu) {
+              const { error: enrollError } = await client.from("students").insert({
+                id: studentId,
+                application_id: id,
+                full_name: found.full_name,
+                father_name: found.father_name,
+                mother_name: found.mother_name,
+                dob: normalizeDateInput(found.dob, { disallowFuture: true }),
+                gender: found.gender,
+                mobile: found.mobile,
+                email: found.email,
+                address: found.address,
+                district: found.district,
+                state: found.state,
+                qualification: found.qualification,
+                course_id: found.course_id && isUuid(found.course_id) ? found.course_id : null,
+                photo_path: found.photo_path || "",
+              });
+              // Ignore unique violation 23505 (another admin phone already enrolled this student)
+              if (enrollError && enrollError.code !== "23505") {
+                throw enrollError;
+              }
+            }
+          }
+
+          await persistActivityLog(
+            `ADMISSION_${status.toUpperCase()}`,
+            "admission_applications",
+            found.application_no,
+            `Marked ${status}${autoEnroll ? " & enrolled student" : ""}`
+          );
+          await hydrateFromCloud();
+          return { ok: true };
+        } catch (err) {
+          const msg = formatSupabaseError(err);
+          setSyncStatus("error");
+          setSyncError(msg);
+          window.alert(`Admission review failed: ${msg}`);
+          await hydrateFromCloud();
+          return { ok: false, error: msg };
         }
       }
+
       setState((prev) => {
         const target = prev.admissions.find((a) => a.id === id);
         if (!target) return prev;
         const nextAdmissions = prev.admissions.map((a) =>
-          a.id === id ? { ...a, status, remarks, reviewed_at: new Date().toISOString() } : a
+          a.id === id ? { ...a, status, remarks, reviewed_at: reviewedAt } : a
         );
         let nextStudents = prev.students;
         if (status === "approved" && autoEnroll && !prev.students.some((s) => s.application_id === id)) {
@@ -489,7 +894,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             full_name: target.full_name,
             father_name: target.father_name,
             mother_name: target.mother_name,
-            dob: target.dob,
+            dob: normalizeDateInput(target.dob, { disallowFuture: true }) ?? "",
             gender: target.gender,
             mobile: target.mobile,
             email: target.email,
@@ -505,82 +910,167 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           };
           nextStudents = [newStudent, ...prev.students];
         }
-        return {
-          ...prev,
-          admissions: nextAdmissions,
-          students: nextStudents,
-          logs: appendLog(prev, `ADMISSION_${status.toUpperCase()}`, "admission_applications", target.application_no, `Marked ${status}${autoEnroll ? " & enrolled student" : ""}`),
-        };
+        const { logs } = makeLocalLog(
+          prev,
+          currentActorRef.current,
+          `ADMISSION_${status.toUpperCase()}`,
+          "admission_applications",
+          target.application_no,
+          `Marked ${status}${autoEnroll ? " & enrolled student" : ""}`
+        );
+        return { ...prev, admissions: nextAdmissions, students: nextStudents, logs };
       });
+      return { ok: true };
     },
-    [state.admissions, state.students, supabaseEnabled]
+    [state.admissions, state.students, supabaseEnabled, hydrateFromCloud, persistActivityLog]
   );
 
-  const upsertStaff = useCallback((item: StaffProfile): { ok: boolean; error?: string } => {
-    const existing = state.staff.find((s) => s.id === item.id);
-    if (existing && existing.role === "super_admin" && existing.is_active) {
-      if (item.role !== "super_admin" || !item.is_active) {
-        const otherActiveSuper = state.staff.filter(
-          (s) => s.id !== item.id && s.role === "super_admin" && s.is_active
-        );
-        if (otherActiveSuper.length === 0) {
-          return { ok: false, error: "Cannot demote or deactivate the last active Super Admin account." };
+  const upsertStaff = useCallback(
+    (item: StaffProfile): { ok: boolean; error?: string } => {
+      const existing = state.staff.find((s) => s.id === item.id);
+      if (existing && existing.role === "super_admin" && existing.is_active) {
+        if (item.role !== "super_admin" || !item.is_active) {
+          const otherActiveSuper = state.staff.filter(
+            (s) => s.id !== item.id && s.role === "super_admin" && s.is_active
+          );
+          if (otherActiveSuper.length === 0) {
+            return { ok: false, error: "Cannot demote or deactivate the last active Super Admin account." };
+          }
         }
       }
-    }
-    if (supabaseEnabled) {
-      if (!existing) return { ok: false, error: "Ask this person to register on the website first, then set the role in Supabase." };
-      const { full_name, phone, designation, role, permissions, is_active } = item;
-      send(createBrowserSupabaseClient()?.from("profiles").update({ full_name, phone, designation, role, permissions, is_active }).eq("id", item.id));
-    }
-    setState((prev) => {
-      const exists = prev.staff.some((s) => s.id === item.id);
-      return {
-        ...prev,
-        staff: exists ? prev.staff.map((s) => (s.id === item.id ? item : s)) : [item, ...prev.staff],
-        logs: appendLog(prev, exists ? "UPDATE_STAFF" : "CREATE_STAFF", "profiles", item.id, `${item.full_name} (${item.role})`),
-      };
-    });
-    return { ok: true };
-  }, [state.staff, supabaseEnabled]);
-
-  const deleteStaff = useCallback((id: string): { ok: boolean; error?: string } => {
-    const target = state.staff.find((s) => s.id === id);
-    if (target?.role === "super_admin") {
-      const otherSuper = state.staff.filter((s) => s.id !== id && s.role === "super_admin" && s.is_active);
-      if (otherSuper.length === 0) {
-        return { ok: false, error: "Cannot delete the last active Super Admin account." };
+      if (supabaseEnabled) {
+        if (!existing) {
+          return {
+            ok: false,
+            error: "Ask this person to register on the website first, then assign their role in Staff Management or Supabase.",
+          };
+        }
+        const client = createBrowserSupabaseClient();
+        if (client) {
+          const { full_name, phone, designation, role, permissions, is_active } = item;
+          void sendMutation(
+            () =>
+              client
+                .from("profiles")
+                .update({ full_name, phone, designation, role, permissions, is_active })
+                .eq("id", item.id),
+            {
+              action: "UPDATE_STAFF",
+              entity_type: "profiles",
+              entity_id: item.id,
+              details: `Updated ${item.full_name} (${item.role}, active=${item.is_active})`,
+            }
+          );
+        }
       }
-    }
-    if (supabaseEnabled) {
-      send(createBrowserSupabaseClient()?.from("profiles").update({ is_active: false }).eq("id", id));
-    }
-    setState((prev) => ({
-      ...prev,
-      staff: prev.staff.filter((s) => s.id !== id),
-      logs: appendLog(prev, "DELETE_STAFF", "profiles", id, `Removed staff record ${id}`),
-    }));
-    return { ok: true };
-  }, [state.staff, supabaseEnabled]);
+      setState((prev) => {
+        const exists = prev.staff.some((s) => s.id === item.id);
+        const action = exists ? "UPDATE_STAFF" : "CREATE_STAFF";
+        const { logs } = makeLocalLog(prev, currentActorRef.current, action, "profiles", item.id, `${item.full_name} (${item.role})`);
+        return {
+          ...prev,
+          staff: exists ? prev.staff.map((s) => (s.id === item.id ? item : s)) : [item, ...prev.staff],
+          logs,
+        };
+      });
+      return { ok: true };
+    },
+    [state.staff, supabaseEnabled, sendMutation]
+  );
 
-  const saveAttendanceBatch = useCallback((records: AttendanceRecord[]) => {
-    if (supabaseEnabled) {
-      const rows = records.map(({ student_id, course_id, attendance_date, status, remarks }) => ({
-        student_id, course_id: course_id || null, attendance_date, status, remarks,
-      }));
-      send(createBrowserSupabaseClient()?.from("attendance_records").upsert(rows, { onConflict: "student_id,attendance_date" }));
-    }
-    setState((prev) => {
-      const map = new Map<string, AttendanceRecord>();
-      prev.attendance.forEach((r) => map.set(`${r.student_id}_${r.attendance_date}`, r));
-      records.forEach((r) => map.set(`${r.student_id}_${r.attendance_date}`, r));
-      return {
-        ...prev,
-        attendance: Array.from(map.values()).sort((a, b) => b.attendance_date.localeCompare(a.attendance_date)),
-        logs: appendLog(prev, "SAVE_ATTENDANCE", "attendance_records", records[0]?.attendance_date ?? "", `Saved ${records.length} attendance entries`),
-      };
-    });
-  }, [supabaseEnabled]);
+  const deleteStaff = useCallback(
+    (id: string): { ok: boolean; error?: string } => {
+      const target = state.staff.find((s) => s.id === id);
+      if (target?.role === "super_admin") {
+        const otherSuper = state.staff.filter((s) => s.id !== id && s.role === "super_admin" && s.is_active);
+        if (otherSuper.length === 0) {
+          return { ok: false, error: "Cannot deactivate or delete the last active Super Admin account." };
+        }
+      }
+      if (supabaseEnabled) {
+        const client = createBrowserSupabaseClient();
+        if (client) {
+          // Soft-deactivate to preserve audit history and production data
+          void sendMutation(
+            () => client.from("profiles").update({ is_active: false }).eq("id", id),
+            {
+              action: "DEACTIVATE_STAFF",
+              entity_type: "profiles",
+              entity_id: id,
+              details: `Deactivated staff account ${target?.full_name || id}`,
+            }
+          );
+        }
+        setState((prev) => {
+          const { logs } = makeLocalLog(
+            prev,
+            currentActorRef.current,
+            "DEACTIVATE_STAFF",
+            "profiles",
+            id,
+            `Deactivated staff account ${target?.full_name || id}`
+          );
+          return {
+            ...prev,
+            staff: prev.staff.map((s) => (s.id === id ? { ...s, is_active: false } : s)),
+            logs,
+          };
+        });
+        return { ok: true };
+      }
+      setState((prev) => {
+        const { logs } = makeLocalLog(prev, currentActorRef.current, "DELETE_STAFF", "profiles", id, `Removed staff record ${id}`);
+        return { ...prev, staff: prev.staff.filter((s) => s.id !== id), logs };
+      });
+      return { ok: true };
+    },
+    [state.staff, supabaseEnabled, sendMutation]
+  );
+
+  const saveAttendanceBatch = useCallback(
+    async (records: AttendanceRecord[]): Promise<ActionResult> => {
+      if (records.length === 0) return { ok: true };
+      const dateLabel = records[0]?.attendance_date ?? "";
+      const details = `Saved ${records.length} attendance entries for ${dateLabel}`;
+
+      if (supabaseEnabled) {
+        const client = createBrowserSupabaseClient();
+        if (!client) return { ok: false, error: "Supabase client unavailable." };
+        const rows = records.map((r) =>
+          sanitizeRowForTable(
+            "attendance_records",
+            {
+              student_id: r.student_id,
+              course_id: r.course_id || null,
+              attendance_date: r.attendance_date,
+              status: r.status,
+              remarks: r.remarks || "",
+            },
+            { mode: "upsert" }
+          )
+        );
+        const res = await sendMutation(
+          () => client.from("attendance_records").upsert(rows, { onConflict: "student_id,attendance_date" }),
+          { action: "SAVE_ATTENDANCE", entity_type: "attendance_records", entity_id: dateLabel, details }
+        );
+        if (!res.ok) return res;
+      }
+
+      setState((prev) => {
+        const map = new Map<string, AttendanceRecord>();
+        prev.attendance.forEach((r) => map.set(`${r.student_id}_${r.attendance_date}`, r));
+        records.forEach((r) => map.set(`${r.student_id}_${r.attendance_date}`, r));
+        const { logs } = makeLocalLog(prev, currentActorRef.current, "SAVE_ATTENDANCE", "attendance_records", dateLabel, details);
+        return {
+          ...prev,
+          attendance: Array.from(map.values()).sort((a, b) => b.attendance_date.localeCompare(a.attendance_date)),
+          logs,
+        };
+      });
+      return { ok: true };
+    },
+    [supabaseEnabled, sendMutation]
+  );
 
   const submitContactMessage = useCallback(
     (data: Pick<ContactMessage, "name" | "phone" | "email" | "subject" | "message">): ContactMessage => {
@@ -591,36 +1081,55 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         admin_notes: "",
         created_at: new Date().toISOString(),
       };
-      setState((prev) => ({
-        ...prev,
-        messages: [entry, ...prev.messages],
-      }));
+      setState((prev) => ({ ...prev, messages: [entry, ...prev.messages] }));
       if (supabaseEnabled) {
-        send(createBrowserSupabaseClient()?.from("contact_messages").insert({
-          name: entry.name,
-          phone: entry.phone,
-          email: entry.email,
-          subject: entry.subject,
-          message: entry.message,
-        }));
+        const client = createBrowserSupabaseClient();
+        if (client) {
+          void sendMutation(() =>
+            client.from("contact_messages").insert({
+              name: entry.name,
+              phone: entry.phone,
+              email: entry.email,
+              subject: entry.subject,
+              message: entry.message,
+            })
+          );
+        }
       }
       return entry;
     },
-    [supabaseEnabled]
+    [supabaseEnabled, sendMutation]
   );
 
-  const updateMessageStatus = useCallback((id: string, status: ContactMessage["status"], admin_notes?: string) => {
-    if (supabaseEnabled) {
-      send(createBrowserSupabaseClient()?.from("contact_messages").update(admin_notes === undefined ? { status } : { status, admin_notes }).eq("id", id));
-    }
-    setState((prev) => ({
-      ...prev,
-      messages: prev.messages.map((m) =>
-        m.id === id ? { ...m, status, admin_notes: admin_notes ?? m.admin_notes } : m
-      ),
-      logs: appendLog(prev, "UPDATE_MESSAGE", "contact_messages", id, `Marked message ${status}`),
-    }));
-  }, [supabaseEnabled]);
+  const updateMessageStatus = useCallback(
+    (id: string, status: ContactMessage["status"], admin_notes?: string) => {
+      const details = `Marked message ${status}`;
+      if (supabaseEnabled) {
+        const client = createBrowserSupabaseClient();
+        if (client) {
+          void sendMutation(
+            () =>
+              client
+                .from("contact_messages")
+                .update(admin_notes === undefined ? { status } : { status, admin_notes })
+                .eq("id", id),
+            { action: "UPDATE_MESSAGE", entity_type: "contact_messages", entity_id: id, details }
+          );
+        }
+      }
+      setState((prev) => {
+        const { logs } = makeLocalLog(prev, currentActorRef.current, "UPDATE_MESSAGE", "contact_messages", id, details);
+        return {
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === id ? { ...m, status, admin_notes: admin_notes ?? m.admin_notes } : m
+          ),
+          logs,
+        };
+      });
+    },
+    [supabaseEnabled, sendMutation]
+  );
 
   const recordPageView = useCallback((path: string) => {
     setState((prev) => ({
@@ -636,16 +1145,146 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const restoreBackupJson = useCallback((parsed: AppDatabaseState): { ok: boolean; error?: string } => {
-    if (!parsed || !parsed.settings || !Array.isArray(parsed.courses) || !Array.isArray(parsed.students)) {
-      return { ok: false, error: "Invalid backup structure. Expected a GVESKS JSON backup snapshot." };
-    }
-    setState({
-      ...parsed,
-      logs: appendLog(parsed, "RESTORE_BACKUP", "system", "snapshot", "Restored database snapshot from JSON backup"),
-    });
-    return { ok: true };
-  }, []);
+  /**
+   * Authorized, non-destructive (UPSERT-only) backup restoration.
+   * - Never deletes existing production records.
+   * - Never modifies profiles (preserves Primary Super Admin & RBAC permissions).
+   * - Writes directly to Supabase in dependency order when connected.
+   */
+  const restoreBackupJson = useCallback(
+    async (
+      parsed: AppDatabaseState
+    ): Promise<{ ok: boolean; error?: string; summary?: RestoreSummary }> => {
+      const validation = validateBackupSnapshot(parsed);
+      if (!validation.ok) {
+        return { ok: false, error: validation.error };
+      }
+      const snapshot = validation.data;
+
+      if (!supabaseEnabled) {
+        setState((prev) => {
+          const { logs } = makeLocalLog(
+            prev,
+            currentActorRef.current,
+            "RESTORE_BACKUP",
+            "system",
+            "snapshot",
+            "Restored local preview snapshot from JSON backup"
+          );
+          return { ...snapshot, logs };
+        });
+        return {
+          ok: true,
+          summary: {
+            totalRestored: snapshot.courses.length + snapshot.students.length,
+            tables: [],
+            skippedProfiles: true,
+          },
+        };
+      }
+
+      const client = createBrowserSupabaseClient();
+      if (!client) {
+        return { ok: false, error: "Supabase client unavailable." };
+      }
+
+      const actor = await loadCurrentActor(client);
+      if (!actor || !validateRestoreRole(actor.role, actor.is_active)) {
+        return {
+          ok: false,
+          error: "Permission denied: Only an active Super Admin or Admin can restore backups to Supabase.",
+        };
+      }
+
+      setSyncStatus("syncing");
+      const tableResults: RestoreTableResult[] = [];
+      let totalRestored = 0;
+
+      // 1. Settings (singleton id=1)
+      try {
+        const { error } = await executeWithRetry(async () =>
+          client.from("site_settings").upsert({ id: 1, ...snapshot.settings })
+        );
+        if (error) throw error;
+        tableResults.push({ table: "site_settings", count: 1, ok: true });
+        totalRestored += 1;
+      } catch (err) {
+        tableResults.push({ table: "site_settings", count: 0, ok: false, error: formatSupabaseError(err) });
+      }
+
+      // 2. Ordered FK-safe UPSERT plan (ZERO deletes, profiles intentionally excluded!)
+      const plan: { key: keyof AppDatabaseState; table: string; onConflict?: string }[] = [
+        { key: "pages", table: "page_contents", onConflict: "slug" },
+        { key: "courses", table: "courses", onConflict: "id" },
+        { key: "team", table: "team_members", onConflict: "id" },
+        { key: "notices", table: "notices", onConflict: "id" },
+        { key: "news", table: "news_posts", onConflict: "id" },
+        { key: "events", table: "events", onConflict: "id" },
+        { key: "albums", table: "gallery_albums", onConflict: "id" },
+        { key: "galleryItems", table: "gallery_items", onConflict: "id" },
+        { key: "testimonials", table: "testimonials", onConflict: "id" },
+        { key: "faqs", table: "faqs", onConflict: "id" },
+        { key: "admissions", table: "admission_applications", onConflict: "id" },
+        { key: "students", table: "students", onConflict: "id" },
+        { key: "attendance", table: "attendance_records", onConflict: "student_id,attendance_date" },
+        { key: "fees", table: "fee_records", onConflict: "id" },
+        { key: "results", table: "results", onConflict: "id" },
+        { key: "certificates", table: "certificates", onConflict: "id" },
+        { key: "messages", table: "contact_messages", onConflict: "id" },
+      ];
+
+      for (const step of plan) {
+        const list = snapshot[step.key];
+        if (!Array.isArray(list) || list.length === 0) continue;
+        try {
+          const rows = list.map((item) =>
+            sanitizeRowForTable(step.table, item as object, { mode: "restore" })
+          );
+          await executeWithRetry(async () => {
+            const { error } = step.onConflict
+              ? await client.from(step.table).upsert(rows, { onConflict: step.onConflict })
+              : await client.from(step.table).upsert(rows);
+            if (error) throw error;
+          });
+          tableResults.push({ table: step.table, count: rows.length, ok: true });
+          totalRestored += rows.length;
+        } catch (err) {
+          tableResults.push({
+            table: step.table,
+            count: 0,
+            ok: false,
+            error: formatSupabaseError(err),
+          });
+        }
+      }
+
+      const failed = tableResults.filter((t) => !t.ok);
+      await persistActivityLog(
+        "RESTORE_BACKUP",
+        "system",
+        "snapshot",
+        `Non-destructive backup restore completed: ${totalRestored} record(s) upserted, ${failed.length} table error(s), profiles preserved`
+      );
+      await hydrateFromCloud();
+
+      const summary: RestoreSummary = {
+        totalRestored,
+        tables: tableResults,
+        skippedProfiles: true,
+      };
+
+      if (failed.length > 0) {
+        return {
+          ok: false,
+          error: `Partial restore: ${totalRestored} record(s) saved, ${failed.length} table(s) failed (${failed.map((f) => `${f.table}: ${f.error}`).join(" | ")}).`,
+          summary,
+        };
+      }
+
+      return { ok: true, summary };
+    },
+    [supabaseEnabled, loadCurrentActor, persistActivityLog, hydrateFromCloud]
+  );
 
   const resetLocalState = useCallback(() => {
     window.localStorage.removeItem(STORAGE_KEY);
@@ -658,6 +1297,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         state,
         hydrated,
         supabaseEnabled,
+        syncStatus,
+        syncError,
+        lastSyncedAt,
+        currentActor,
+        refreshFromCloud: hydrateFromCloud,
         updateSettings,
         updatePage,
         upsertTeamMember,

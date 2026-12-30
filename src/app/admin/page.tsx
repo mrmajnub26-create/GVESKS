@@ -95,7 +95,7 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: React.ComponentType<{ 
 ];
 
 export default function AdminDashboardPage() {
-  const { state, supabaseEnabled } = useAppStore();
+  const { state, supabaseEnabled, syncStatus, syncError, lastSyncedAt, refreshFromCloud } = useAppStore();
   const [section, setSection] = useState<AdminSection>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -302,12 +302,50 @@ export default function AdminDashboardPage() {
               {NAV_ITEMS.find((i) => i.id === section)?.label}
             </h1>
           </div>
-          <span className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-            supabaseEnabled ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"
-          }`}>
-            {supabaseEnabled ? "Supabase Connected" : "Local Preview Mode"}
-          </span>
+          <div className="flex items-center gap-2">
+            {supabaseEnabled && (
+              <button
+                type="button"
+                onClick={() => void refreshFromCloud()}
+                disabled={syncStatus === "syncing"}
+                title={lastSyncedAt ? `Last synced: ${new Date(lastSyncedAt).toLocaleTimeString("en-IN")}` : "Sync latest records from Supabase"}
+                className="rounded-lg border border-border-subtle bg-white px-2.5 py-1 text-[11px] font-semibold text-navy-900 hover:bg-surface-subtle disabled:opacity-60"
+              >
+                {syncStatus === "syncing" ? "Syncing..." : "Sync Now"}
+              </button>
+            )}
+            <span className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+              !supabaseEnabled
+                ? "bg-amber-100 text-amber-800"
+                : syncStatus === "error"
+                ? "bg-red-100 text-red-700"
+                : syncStatus === "offline"
+                ? "bg-amber-100 text-amber-800"
+                : syncStatus === "syncing"
+                ? "bg-blue-100 text-blue-700"
+                : "bg-emerald-100 text-emerald-700"
+            }`}>
+              {!supabaseEnabled
+                ? "Local Preview Mode"
+                : syncStatus === "error"
+                ? "Sync Error"
+                : syncStatus === "offline"
+                ? "Offline"
+                : syncStatus === "syncing"
+                ? "Syncing..."
+                : "Synced"}
+            </span>
+          </div>
         </header>
+
+        {supabaseEnabled && syncError && (
+          <div className="mx-4 mt-4 sm:mx-6 lg:mx-8 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+            <span><strong>Sync Notice:</strong> {syncError}</span>
+            <button type="button" onClick={() => void refreshFromCloud()} className="underline font-semibold">
+              Retry Sync
+            </button>
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {section === "overview" && (
