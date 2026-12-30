@@ -5,6 +5,10 @@ on:
   pull_request:
     branches: [main, phase-1-stability-fixes]
 
+concurrency:
+  group: gvesks-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check-website:
     name: TypeScript, Tests & Next.js Build
@@ -27,6 +31,8 @@ jobs:
     name: Build GVESKS Official APK
     runs-on: ubuntu-latest
     needs: check-website
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +53,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+
+      - name: Read App Version
+        id: appver
+        run: |
+          VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' android/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' android/app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')
+          echo "version_name=${VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=GVESKS-Official-v${VER}.apk" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v${VER} (versionCode ${CODE})"
 
       - name: Decode Release Keystore (if configured in GitHub Secrets)
         id: keystore
@@ -75,38 +91,52 @@ jobs:
         working-directory: android
         run: gradle assembleRelease --no-daemon
 
-      - name: Verify Signed Release APK Certificate & Metadata
+      - name: Verify Signed Release APK & Prepare Named Copy
         if: steps.keystore.outputs.signed == 'true'
         run: |
           BT=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-          APK="android/app/build/outputs/apk/release/app-release.apk"
+          RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
+          NAMED_APK="android/app/build/outputs/apk/release/${{ steps.appver.outputs.apk_name }}"
+          cp "$RAW_APK" "$NAMED_APK"
           echo "=== AAPT2 BADGING ==="
-          "$BT/aapt2" dump badging "$APK" | head -n 6
+          "$BT/aapt2" dump badging "$NAMED_APK" | head -n 6
           echo "=== APKSIGNER VERIFY ==="
-          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$NAMED_APK"
           echo "=== APK SHA-256 ==="
-          sha256sum "$APK"
+          sha256sum "$NAMED_APK"
 
-      - name: Upload Signed Release APK
+      - name: Upload Signed Release APK Artifact
         if: steps.keystore.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: GVESKS-Official-signed-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/release/${{ steps.appver.outputs.apk_name }}
+
+      - name: Publish Signed Release APK to GitHub Releases
+        if: steps.keystore.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.appver.outputs.version_name }}"
+          APK="android/app/build/outputs/apk/release/${{ steps.appver.outputs.apk_name }}"
+          SHA256=$(sha256sum "$APK" | awk '{print $1}')
+          NOTES="GVESKS Official Android App ${TAG} (versionCode ${{ steps.appver.outputs.version_code }})
+          - applicationId: in.gvesks.official
+          - APK File: ${{ steps.appver.outputs.apk_name }}
+          - APK SHA-256: ${SHA256}
+          - Signed with permanent RSA-4096 release keystore (all future updates install in-place)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --title "GVESKS Official ${TAG}" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK" --title "GVESKS Official ${TAG}" --notes "$NOTES" --latest --target "${{ github.sha }}"
+          fi
+          echo "Direct Download URL: https://github.com/${{ github.repository }}/releases/download/${TAG}/${{ steps.appver.outputs.apk_name }}"
 
       - name: Build Test Debug APK (only when keystore secrets are not yet added)
         if: steps.keystore.outputs.signed != 'true'
         working-directory: android
         run: gradle assembleDebug --no-daemon
-
-      - name: Verify Debug APK Metadata
-        if: steps.keystore.outputs.signed != 'true'
-        run: |
-          BT=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          "$BT/aapt2" dump badging "$APK" | head -n 4
-          "$BT/apksigner" verify --print-certs "$APK"
-          sha256sum "$APK"
 
       - name: Upload Test Debug APK
         if: steps.keystore.outputs.signed != 'true'

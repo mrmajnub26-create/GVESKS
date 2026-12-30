@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, Lock, MapPin, Menu, Phone, X } from "lucide-react";
+import { ChevronDown, Download, Lock, MapPin, Menu, Phone, X } from "lucide-react";
 import { useAppStore } from "@/lib/store";
+import { ANDROID_APK_FILENAME, ANDROID_APP_DOWNLOAD_URL } from "@/lib/app-release";
 
 const ABOUT_LINKS = [
   { href: "/about", label: "About Us" },
@@ -66,12 +67,26 @@ export function SiteHeader() {
             ) : null}
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <a
+              href={ANDROID_APP_DOWNLOAD_URL}
+              download={ANDROID_APK_FILENAME}
+              className="inline-flex items-center gap-1 rounded bg-gold-500 px-2 py-0.5 font-semibold text-navy-950 hover:bg-gold-300 transition-colors"
+            >
+              <Download className="h-3 w-3" />
+              <span>Download App</span>
+            </a>
             <Link
               href="/verify-certificate"
               className="hidden md:inline hover:text-gold-300 transition-colors"
             >
               Verify Certificate
+            </Link>
+            <Link
+              href="/employee"
+              className="hidden sm:inline hover:text-gold-300 transition-colors"
+            >
+              Employee
             </Link>
             <Link
               href="/student/login"
@@ -227,12 +242,21 @@ export function SiteHeader() {
               {GALLERY_LINKS.map((l) => (
                 <Link key={l.href} href={l.href} className="rounded-lg px-3 py-2 hover:bg-surface-subtle">{l.label}</Link>
               ))}
+              <Link href="/employee" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Employee Dashboard</Link>
               <Link href="/faq" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">FAQs</Link>
               <Link href="/contact" className="rounded-lg px-3 py-2 hover:bg-surface-subtle">Contact Us</Link>
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <Link href="/admission" className="btn-gold rounded-lg px-4 py-2.5 text-center text-sm">Apply Now</Link>
                 <Link href="/register" className="btn-navy rounded-lg px-4 py-2.5 text-center text-sm">Student Register</Link>
               </div>
+              <a
+                href={ANDROID_APP_DOWNLOAD_URL}
+                download={ANDROID_APK_FILENAME}
+                className="mt-2 inline-flex items-center justify-center gap-2 rounded-lg border border-navy-900 bg-surface-subtle px-4 py-2.5 text-sm font-semibold text-navy-900 hover:bg-navy-900 hover:text-white transition-colors"
+              >
+                <Download className="h-4 w-4" />
+                Download Official App (APK)
+              </a>
             </div>
           </div>
         )}
