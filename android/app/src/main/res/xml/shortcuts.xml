@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="employee_dashboard"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_employee"
+        android:shortcutLongLabel="@string/shortcut_employee_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="in.gvesks.official"
+            android:targetClass="in.gvesks.official.MainActivity">
+            <extra android:name="target_path" android:value="/employee" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="admin_panel"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_admin"
+        android:shortcutLongLabel="@string/shortcut_admin_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="in.gvesks.official"
+            android:targetClass="in.gvesks.official.MainActivity">
+            <extra android:name="target_path" android:value="/admin" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="student_portal"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_student"
+        android:shortcutLongLabel="@string/shortcut_student_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="in.gvesks.official"
+            android:targetClass="in.gvesks.official.MainActivity">
+            <extra android:name="target_path" android:value="/student" />
+        </intent>
+    </shortcut>
+</shortcuts>

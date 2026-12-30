@@ -6,4 +6,10 @@
     <string name="offline_message">Internet connection nahi hai.\nApna mobile data ya Wi-Fi chalu karein aur Retry dabayein.</string>
     <string name="retry">Retry</string>
     <string name="press_back_again">App band karne ke liye Back dobara dabayein</string>
+    <string name="shortcut_employee">Employee</string>
+    <string name="shortcut_employee_long">Employee Dashboard</string>
+    <string name="shortcut_admin">Admin</string>
+    <string name="shortcut_admin_long">Admin Control Panel</string>
+    <string name="shortcut_student">Student</string>
+    <string name="shortcut_student_long">Student Portal</string>
 </resources>
