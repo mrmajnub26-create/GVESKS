@@ -7,6 +7,7 @@ import { useAppStore } from "@/lib/store";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 import { admissionSchema, validateUploadFile } from "@/lib/validation";
+import { uploadPrivateDocument } from "@/lib/storage-utils";
 import { PublicShell } from "@/components/site/PublicShell";
 import { PageHero } from "@/components/site/PageHero";
 import type { AdmissionApplication } from "@/types/database";
@@ -33,8 +34,11 @@ function AdmissionContent() {
     course_id: initialCourse || (publishedCourses[0]?.id ?? "general-inquiry"),
   });
   const [photoName, setPhotoName] = useState("");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState("");
   const [docName, setDocName] = useState("");
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [submitted, setSubmitted] = useState<AdmissionApplication | null>(null);
 
@@ -59,15 +63,17 @@ function AdmissionContent() {
     setErrors([]);
     if (kind === "photo") {
       setPhotoName(file.name);
+      setPhotoFile(file);
       const reader = new FileReader();
       reader.onload = () => setPhotoPreview(String(reader.result || ""));
       reader.readAsDataURL(file);
     } else {
       setDocName(file.name);
+      setDocFile(file);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = admissionSchema.safeParse(form);
     if (!parsed.success) {
@@ -75,15 +81,66 @@ function AdmissionContent() {
       return;
     }
     setErrors([]);
-    const selectedCourse = publishedCourses.find((c) => c.id === form.course_id);
-    const created = submitAdmission({
-      ...parsed.data,
-      course_id: selectedCourse ? selectedCourse.id : null,
-      course_title_snapshot: selectedCourse ? selectedCourse.title : "General Admission Inquiry",
-      photo_path: photoPreview || photoName,
-      document_path: docName,
-    });
-    setSubmitted(created);
+    setSubmitting(true);
+
+    try {
+      const selectedCourse = publishedCourses.find((c) => c.id === form.course_id);
+      let finalPhotoPath = photoPreview || photoName;
+      let finalDocPath = docName;
+
+      const client = isSupabaseConfigured() ? createBrowserSupabaseClient() : null;
+      if (client) {
+        const uploadFolderKey = `${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`;
+        finalPhotoPath = "";
+        finalDocPath = "";
+
+        if (photoFile) {
+          const photoUpload = await uploadPrivateDocument(client, {
+            folder: "admissions",
+            subFolder: uploadFolderKey,
+            file: photoFile,
+            kind: "photo",
+            maxMb: state.settings.upload_limits.max_photo_mb,
+          });
+          if (!photoUpload.ok) {
+            setErrors([`Passport photo upload failed: ${photoUpload.error}`]);
+            return;
+          }
+          finalPhotoPath = photoUpload.path;
+        }
+
+        if (docFile) {
+          const docUpload = await uploadPrivateDocument(client, {
+            folder: "admissions",
+            subFolder: uploadFolderKey,
+            file: docFile,
+            kind: "document",
+            maxMb: state.settings.upload_limits.max_document_mb,
+          });
+          if (!docUpload.ok) {
+            setErrors([`Document upload failed: ${docUpload.error}`]);
+            return;
+          }
+          finalDocPath = docUpload.path;
+        }
+      }
+
+      const result = await submitAdmission({
+        ...parsed.data,
+        course_id: selectedCourse ? selectedCourse.id : null,
+        course_title_snapshot: selectedCourse ? selectedCourse.title : "General Admission Inquiry",
+        photo_path: finalPhotoPath,
+        document_path: finalDocPath,
+      });
+
+      if (!result.ok || !result.data) {
+        setErrors([result.error || "Could not submit your application. Please try again."]);
+        return;
+      }
+      setSubmitted(result.data);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleTrack = async (e: React.FormEvent) => {
@@ -281,8 +338,12 @@ function AdmissionContent() {
             </div>
 
             <div className="pt-2">
-              <button type="submit" className="btn-gold w-full sm:w-auto rounded-lg px-8 py-3.5 text-sm">
-                Submit Application
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn-gold w-full sm:w-auto rounded-lg px-8 py-3.5 text-sm disabled:opacity-60"
+              >
+                {submitting ? "Uploading & Submitting..." : "Submit Application"}
               </button>
             </div>
           </form>

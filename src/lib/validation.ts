@@ -1,10 +1,25 @@
 import { z } from "zod";
+import { isValidDateString } from "@/lib/sync-utils";
+
+export const validDobSchema = z
+  .string()
+  .trim()
+  .refine((val) => isValidDateString(val, { minYear: 1900, disallowFuture: true }), {
+    message: "Enter a valid Date of Birth (YYYY-MM-DD, not in the future)",
+  });
+
+export const nullableDateSchema = z
+  .string()
+  .trim()
+  .refine((val) => val === "" || isValidDateString(val, { minYear: 1900 }), {
+    message: "Enter a valid date (YYYY-MM-DD) or leave blank",
+  });
 
 export const admissionSchema = z.object({
   full_name: z.string().trim().min(2, "Full name is required").max(120),
   father_name: z.string().trim().min(2, "Father's name is required").max(120),
   mother_name: z.string().trim().min(2, "Mother's name is required").max(120),
-  dob: z.string().trim().min(4, "Date of birth is required"),
+  dob: validDobSchema,
   gender: z.enum(["Male", "Female", "Other"]),
   mobile: z
     .string()

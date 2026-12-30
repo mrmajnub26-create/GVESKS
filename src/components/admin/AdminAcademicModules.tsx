@@ -10,6 +10,8 @@ export function AdminCoursesPanel() {
   const { state, upsertCourse, deleteCourse } = useAppStore();
   const [form, setForm] = useState({
     id: "",
+    slug: "",
+    display_order: 0,
     title: "",
     short_description: "",
     description: "",
@@ -25,9 +27,11 @@ export function AdminCoursesPanel() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) return;
+    const isEditing = Boolean(form.id);
     upsertCourse({
       id: form.id || crypto.randomUUID(),
-      slug: slugify(form.title),
+      // Preserve existing slug on edit to avoid breaking public /courses/[slug] URLs
+      slug: isEditing && form.slug ? form.slug : slugify(form.title),
       title: form.title.trim(),
       short_description: form.short_description,
       description: form.description,
@@ -41,9 +45,9 @@ export function AdminCoursesPanel() {
       fees_note: form.fees_note,
       image_url: form.image_url,
       is_published: form.is_published,
-      display_order: state.courses.length + 1,
+      display_order: isEditing && form.display_order > 0 ? form.display_order : state.courses.length + 1,
     });
-    setForm({ id: "", title: "", short_description: "", description: "", duration: "", eligibility: "", syllabusText: "", fees_amount: "", fees_note: "", image_url: "", is_published: true });
+    setForm({ id: "", slug: "", display_order: 0, title: "", short_description: "", description: "", duration: "", eligibility: "", syllabusText: "", fees_amount: "", fees_note: "", image_url: "", is_published: true });
   };
 
   return (
@@ -67,7 +71,16 @@ export function AdminCoursesPanel() {
           <input type="checkbox" checked={form.is_published} onChange={(e) => setForm({ ...form, is_published: e.target.checked })} />
           Published (visible on website)
         </label>
-        <div className="md:text-right">
+        <div className="md:text-right flex justify-end gap-2">
+          {form.id && (
+            <button
+              type="button"
+              onClick={() => setForm({ id: "", slug: "", display_order: 0, title: "", short_description: "", description: "", duration: "", eligibility: "", syllabusText: "", fees_amount: "", fees_note: "", image_url: "", is_published: true })}
+              className="rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-semibold"
+            >
+              Cancel
+            </button>
+          )}
           <button type="submit" className="btn-gold inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-sm">
             <Plus className="h-4 w-4" /> {form.id ? "Update Course" : "Add Course"}
           </button>
@@ -100,7 +113,7 @@ export function AdminCoursesPanel() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setForm({ id: c.id, title: c.title, short_description: c.short_description, description: c.description, duration: c.duration, eligibility: c.eligibility, syllabusText: c.syllabus.join("\n"), fees_amount: c.fees_amount !== null ? String(c.fees_amount) : "", fees_note: c.fees_note, image_url: c.image_url, is_published: c.is_published })}
+                  onClick={() => setForm({ id: c.id, slug: c.slug, display_order: c.display_order, title: c.title, short_description: c.short_description, description: c.description, duration: c.duration, eligibility: c.eligibility, syllabusText: c.syllabus.join("\n"), fees_amount: c.fees_amount !== null ? String(c.fees_amount) : "", fees_note: c.fees_note, image_url: c.image_url, is_published: c.is_published })}
                   className="rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-semibold hover:bg-surface-subtle"
                 >
                   Edit
@@ -123,7 +136,7 @@ export function AdminCoursesPanel() {
 
 export function AdminNoticesPanel() {
   const { state, upsertNotice, deleteNotice } = useAppStore();
-  const [form, setForm] = useState({ title: "", description: "", pdf_url: "", publish_date: new Date().toISOString().slice(0, 10), is_pinned: false });
+  const [form, setForm] = useState({ id: "", title: "", description: "", pdf_url: "", publish_date: new Date().toISOString().slice(0, 10), is_pinned: false, is_published: true });
 
   return (
     <div className="space-y-6">
@@ -137,17 +150,34 @@ export function AdminNoticesPanel() {
           <input type="checkbox" checked={form.is_pinned} onChange={(e) => setForm({ ...form, is_pinned: e.target.checked })} />
           Pin as important notice
         </label>
-        <div className="md:text-right">
+        <div className="md:text-right flex justify-end gap-2">
+          {form.id && (
+            <button
+              type="button"
+              onClick={() => setForm({ id: "", title: "", description: "", pdf_url: "", publish_date: new Date().toISOString().slice(0, 10), is_pinned: false, is_published: true })}
+              className="rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-semibold"
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               if (!form.title.trim()) return;
-              upsertNotice({ id: crypto.randomUUID(), ...form, is_published: true });
-              setForm({ title: "", description: "", pdf_url: "", publish_date: new Date().toISOString().slice(0, 10), is_pinned: false });
+              upsertNotice({
+                id: form.id || crypto.randomUUID(),
+                title: form.title.trim(),
+                description: form.description,
+                pdf_url: form.pdf_url.trim(),
+                publish_date: form.publish_date || new Date().toISOString().slice(0, 10),
+                is_pinned: form.is_pinned,
+                is_published: form.is_published,
+              });
+              setForm({ id: "", title: "", description: "", pdf_url: "", publish_date: new Date().toISOString().slice(0, 10), is_pinned: false, is_published: true });
             }}
             className="btn-gold rounded-lg px-5 py-2.5 text-sm"
           >
-            Publish Notice
+            {form.id ? "Update Notice" : "Publish Notice"}
           </button>
         </div>
       </div>
@@ -163,10 +193,17 @@ export function AdminNoticesPanel() {
               <p className="text-xs text-ink-500">{n.publish_date} • {n.is_published ? "Published" : "Hidden"}</p>
             </div>
             <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setForm({ id: n.id, title: n.title, description: n.description, pdf_url: n.pdf_url, publish_date: n.publish_date, is_pinned: n.is_pinned, is_published: n.is_published })}
+                className="rounded-lg border border-border-subtle px-3 py-1 text-xs font-semibold"
+              >
+                Edit
+              </button>
               <button type="button" onClick={() => upsertNotice({ ...n, is_pinned: !n.is_pinned })} className="rounded-lg border border-border-subtle px-3 py-1 text-xs font-semibold">
                 {n.is_pinned ? "Unpin" : "Pin"}
               </button>
-              <button type="button" onClick={() => deleteNotice(n.id)} className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+              <button type="button" onClick={() => confirm(`Delete notice "${n.title}"?`) && deleteNotice(n.id)} className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
             </div>
           </div>
         ))}

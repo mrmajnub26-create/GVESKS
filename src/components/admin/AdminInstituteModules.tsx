@@ -1,16 +1,55 @@
 "use client";
 
 import React, { useState } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { Download, Eye, Plus, Trash2 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
+import { createBrowserSupabaseClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getPrivateDocumentSignedUrl } from "@/lib/storage-utils";
+import { isValidDateString } from "@/lib/sync-utils";
 import { downloadFeeReceiptPdf, downloadResultPdf, downloadStudentsPdf, exportToCsv } from "@/lib/export-utils";
 
 export function AdminAdmissionsPanel({ filterStatus }: { filterStatus?: "all" | "pending" | "approved" | "rejected" }) {
   const { state, reviewAdmission, deleteAdmission } = useAppStore();
   const [filter, setFilter] = useState(filterStatus || "all");
   const [remarksMap, setRemarksMap] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [docError, setDocError] = useState<string>("");
 
   const list = state.admissions.filter((a) => (filter === "all" ? true : a.status === filter));
+
+  const handleViewPrivateFile = async (storedPath: string) => {
+    setDocError("");
+    if (!isSupabaseConfigured()) {
+      if (storedPath.startsWith("data:")) {
+        window.open(storedPath, "_blank", "noopener,noreferrer");
+      } else {
+        setDocError("Private document preview requires Supabase Storage connection.");
+      }
+      return;
+    }
+    const client = createBrowserSupabaseClient();
+    if (!client) return;
+    const res = await getPrivateDocumentSignedUrl(client, storedPath, 300);
+    if (!res.ok) {
+      setDocError(res.error);
+      return;
+    }
+    window.open(res.url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleReview = async (
+    id: string,
+    status: "pending" | "approved" | "rejected",
+    remarks: string,
+    autoEnroll = false
+  ) => {
+    setBusyId(id);
+    try {
+      await reviewAdmission(id, status, remarks, autoEnroll);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -32,6 +71,12 @@ export function AdminAdmissionsPanel({ filterStatus }: { filterStatus?: "all" | 
         </div>
       </div>
 
+      {docError && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          {docError}
+        </div>
+      )}
+
       {list.length === 0 ? (
         <div className="surface-card rounded-2xl p-8 text-center text-sm text-ink-500">
           No applications in this status yet. Submissions from /admission appear here immediately.
@@ -45,9 +90,31 @@ export function AdminAdmissionsPanel({ filterStatus }: { filterStatus?: "all" | 
                   <p className="font-mono text-xs font-bold text-gold-700">{app.application_no}</p>
                   <h3 className="font-bold text-navy-900 text-lg">{app.full_name}</h3>
                   <p className="text-xs text-ink-500">
-                    Father: {app.father_name} • Mobile: {app.mobile} • Program: <strong>{app.course_title_snapshot}</strong>
+                    Father: {app.father_name} • Mobile: {app.mobile} • DOB: {app.dob || "Not provided"} • Program: <strong>{app.course_title_snapshot}</strong>
                   </p>
                   <p className="text-xs text-ink-500">{app.address}, {app.district}, {app.state} • Qualification: {app.qualification}</p>
+                  {(app.photo_path || app.document_path) && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {app.photo_path && (
+                        <button
+                          type="button"
+                          onClick={() => void handleViewPrivateFile(app.photo_path)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-subtle px-2.5 py-1 text-xs font-semibold text-navy-900 hover:bg-surface-muted"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View Photo
+                        </button>
+                      )}
+                      {app.document_path && (
+                        <button
+                          type="button"
+                          onClick={() => void handleViewPrivateFile(app.document_path)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-subtle px-2.5 py-1 text-xs font-semibold text-navy-900 hover:bg-surface-muted"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View Document
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <span className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
                   app.status === "approved" ? "bg-emerald-100 text-emerald-700" : app.status === "rejected" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
@@ -62,13 +129,28 @@ export function AdminAdmissionsPanel({ filterStatus }: { filterStatus?: "all" | 
                   onChange={(e) => setRemarksMap({ ...remarksMap, [app.id]: e.target.value })}
                 />
                 <div className="flex flex-wrap gap-2 shrink-0">
-                  <button type="button" onClick={() => reviewAdmission(app.id, "approved", remarksMap[app.id] ?? app.remarks, true)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
-                    Approve & Enroll
+                  <button
+                    type="button"
+                    disabled={busyId === app.id}
+                    onClick={() => void handleReview(app.id, "approved", remarksMap[app.id] ?? app.remarks, true)}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {busyId === app.id ? "Saving..." : "Approve & Enroll"}
                   </button>
-                  <button type="button" onClick={() => reviewAdmission(app.id, "pending", remarksMap[app.id] ?? app.remarks)} className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white">
+                  <button
+                    type="button"
+                    disabled={busyId === app.id}
+                    onClick={() => void handleReview(app.id, "pending", remarksMap[app.id] ?? app.remarks)}
+                    className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                  >
                     Mark Pending
                   </button>
-                  <button type="button" onClick={() => reviewAdmission(app.id, "rejected", remarksMap[app.id] ?? app.remarks)} className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white">
+                  <button
+                    type="button"
+                    disabled={busyId === app.id}
+                    onClick={() => void handleReview(app.id, "rejected", remarksMap[app.id] ?? app.remarks)}
+                    className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                  >
                     Reject
                   </button>
                   <button type="button" onClick={() => confirm("Delete application?") && deleteAdmission(app.id)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"><Trash2 className="h-4 w-4" /></button>
@@ -83,9 +165,19 @@ export function AdminAdmissionsPanel({ filterStatus }: { filterStatus?: "all" | 
 }
 
 export function AdminStudentsPanel() {
-  const { state, upsertStudent, deleteStudent } = useAppStore();
+  const { state, supabaseEnabled, upsertStudent, deleteStudent } = useAppStore();
   const [search, setSearch] = useState("");
-  const [form, setForm] = useState({ full_name: "", father_name: "", mobile: "", email: "", course_title: "", qualification: "", district: "Ranchi" });
+  const [formError, setFormError] = useState("");
+  const [form, setForm] = useState({
+    full_name: "",
+    father_name: "",
+    dob: "",
+    mobile: "",
+    email: "",
+    course_id: "",
+    qualification: "",
+    district: "Ranchi",
+  });
 
   const filtered = state.students.filter((s) =>
     `${s.full_name} ${s.registration_no} ${s.mobile} ${s.course_title}`.toLowerCase().includes(search.toLowerCase())
@@ -121,38 +213,64 @@ export function AdminStudentsPanel() {
         </div>
       </div>
 
+      {formError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{formError}</div>
+      )}
+
       <div className="surface-card rounded-2xl p-5 grid gap-3 sm:grid-cols-3">
         <input placeholder="Student Name *" className="input-field" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
         <input placeholder="Father's Name" className="input-field" value={form.father_name} onChange={(e) => setForm({ ...form, father_name: e.target.value })} />
+        <input type="date" title="Date of Birth (optional)" className="input-field" value={form.dob} onChange={(e) => setForm({ ...form, dob: e.target.value })} />
         <input placeholder="Mobile Number" className="input-field" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
         <input placeholder="Email (optional)" className="input-field" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <input placeholder="Course Allocated" className="input-field" value={form.course_title} onChange={(e) => setForm({ ...form, course_title: e.target.value })} />
+        <select className="input-field" value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value })}>
+          <option value="">Select Course (optional)</option>
+          {state.courses.map((c) => (
+            <option key={c.id} value={c.id}>{c.title}</option>
+          ))}
+        </select>
+        <input placeholder="Qualification (optional)" className="input-field" value={form.qualification} onChange={(e) => setForm({ ...form, qualification: e.target.value })} />
+        <input placeholder="District" className="input-field" value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} />
         <button type="button" onClick={() => {
-          if (!form.full_name.trim()) return;
+          if (!form.full_name.trim()) {
+            setFormError("Student Name is required.");
+            return;
+          }
+          if (form.dob && !isValidDateString(form.dob, { minYear: 1900, disallowFuture: true })) {
+            setFormError("Enter a valid Date of Birth (not in the future) or leave blank.");
+            return;
+          }
+          setFormError("");
+          const selectedCourse = state.courses.find((c) => c.id === form.course_id);
           const yr = new Date().getFullYear();
           upsertStudent({
             id: crypto.randomUUID(),
-            registration_no: `GVREG-${yr}-${String(state.students.length + 1).padStart(4, "0")}`,
-            student_id_code: `SID-${Math.floor(100000 + Math.random() * 900000)}`,
+            // Use AUTO- marker in Supabase mode so Postgres sequence prevents multi-device collisions
+            registration_no: supabaseEnabled
+              ? `AUTO-${crypto.randomUUID()}`
+              : `GVREG-${yr}-${String(state.students.length + 1).padStart(4, "0")}`,
+            student_id_code: supabaseEnabled
+              ? `AUTO-${crypto.randomUUID()}`
+              : `SID-${Math.floor(100000 + Math.random() * 900000)}`,
             application_id: null,
-            full_name: form.full_name,
-            father_name: form.father_name,
+            full_name: form.full_name.trim(),
+            father_name: form.father_name.trim(),
             mother_name: "",
-            dob: "",
+            dob: form.dob,
             gender: "",
-            mobile: form.mobile,
-            email: form.email,
+            mobile: form.mobile.trim(),
+            email: form.email.trim(),
             address: "",
-            district: form.district,
+            district: form.district.trim(),
             state: "Jharkhand",
-            qualification: form.qualification,
-            course_id: null,
-            course_title: form.course_title,
+            qualification: form.qualification.trim(),
+            course_id: selectedCourse ? selectedCourse.id : null,
+            course_title: selectedCourse ? selectedCourse.title : "",
             admission_date: new Date().toISOString().slice(0, 10),
             photo_path: "",
             status: "active",
           });
-          setForm({ full_name: "", father_name: "", mobile: "", email: "", course_title: "", qualification: "", district: "Ranchi" });
+          setForm({ full_name: "", father_name: "", dob: "", mobile: "", email: "", course_id: "", qualification: "", district: "Ranchi" });
         }} className="btn-gold rounded-lg px-4 py-2 text-sm inline-flex items-center justify-center gap-1.5"><Plus className="h-4 w-4" /> Add Student</button>
       </div>
 
@@ -196,22 +314,34 @@ export function AdminAttendancePanel() {
   const { state, saveAttendanceBatch } = useAppStore();
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [statuses, setStatuses] = useState<Record<string, "present" | "absent" | "late" | "leave">>({});
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  const handleSave = () => {
-    const records = state.students.map((s) => ({
-      id: `att-${s.id}-${date}`,
-      student_id: s.id,
-      student_name: s.full_name,
-      registration_no: s.registration_no,
-      course_id: s.course_id,
-      attendance_date: date,
-      status: statuses[s.id] || "present",
-      remarks: "",
-    }));
-    saveAttendanceBatch(records);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+  const handleSave = async () => {
+    if (!isValidDateString(date)) {
+      window.alert("Please select a valid attendance date.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const records = state.students.map((s) => ({
+        id: `att-${s.id}-${date}`,
+        student_id: s.id,
+        student_name: s.full_name,
+        registration_no: s.registration_no,
+        course_id: s.course_id,
+        attendance_date: date,
+        status: statuses[s.id] || "present",
+        remarks: "",
+      }));
+      const res = await saveAttendanceBatch(records);
+      if (res.ok) {
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -220,7 +350,9 @@ export function AdminAttendancePanel() {
         <h2 className="font-display text-2xl font-bold text-navy-900">Attendance Management</h2>
         <div className="flex items-center gap-2">
           <input type="date" className="input-field py-2" value={date} onChange={(e) => setDate(e.target.value)} />
-          <button type="button" onClick={handleSave} className="btn-gold rounded-lg px-4 py-2 text-sm whitespace-nowrap">{saved ? "Saved!" : "Save Attendance"}</button>
+          <button type="button" disabled={saving} onClick={() => void handleSave()} className="btn-gold rounded-lg px-4 py-2 text-sm whitespace-nowrap disabled:opacity-60">
+            {saving ? "Saving..." : saved ? "Saved!" : "Save Attendance"}
+          </button>
         </div>
       </div>
 
@@ -254,31 +386,46 @@ export function AdminAttendancePanel() {
 }
 
 export function AdminFeesPanel() {
-  const { state, upsertFee, deleteFee } = useAppStore();
+  const { state, supabaseEnabled, upsertFee, deleteFee } = useAppStore();
+  const [formError, setFormError] = useState("");
   const [form, setForm] = useState({ student_id: "", total_amount: "", paid_amount: "", payment_mode: "Cash", notes: "" });
 
   return (
     <div className="space-y-6">
       <h2 className="font-display text-2xl font-bold text-navy-900">Fee Management</h2>
+      {formError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{formError}</div>
+      )}
       <div className="surface-card rounded-2xl p-5 grid gap-3 sm:grid-cols-3">
         <select className="input-field" value={form.student_id} onChange={(e) => setForm({ ...form, student_id: e.target.value })}>
           <option value="">Select Student...</option>
           {state.students.map((s) => <option key={s.id} value={s.id}>{s.full_name} ({s.registration_no})</option>)}
         </select>
-        <input type="number" placeholder="Total Fee (Rs.)" className="input-field" value={form.total_amount} onChange={(e) => setForm({ ...form, total_amount: e.target.value })} />
-        <input type="number" placeholder="Paid Amount (Rs.)" className="input-field" value={form.paid_amount} onChange={(e) => setForm({ ...form, paid_amount: e.target.value })} />
+        <input type="number" min="0" placeholder="Total Fee (Rs.)" className="input-field" value={form.total_amount} onChange={(e) => setForm({ ...form, total_amount: e.target.value })} />
+        <input type="number" min="0" placeholder="Paid Amount (Rs.)" className="input-field" value={form.paid_amount} onChange={(e) => setForm({ ...form, paid_amount: e.target.value })} />
         <select className="input-field" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
           <option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Bank Transfer">Bank Transfer</option>
         </select>
         <input placeholder="Notes" className="input-field" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         <button type="button" onClick={() => {
           const st = state.students.find((s) => s.id === form.student_id);
-          if (!st) return;
+          if (!st) {
+            setFormError("Please select a student.");
+            return;
+          }
           const total = Number(form.total_amount) || 0;
           const paid = Number(form.paid_amount) || 0;
+          if (total < 0 || paid < 0) {
+            setFormError("Fee amounts cannot be negative.");
+            return;
+          }
+          setFormError("");
           upsertFee({
             id: crypto.randomUUID(),
-            receipt_no: `RCP-${new Date().getFullYear()}-${String(state.fees.length + 1).padStart(4, "0")}`,
+            // Use AUTO- marker in Supabase mode so Postgres sequence prevents duplicate receipt collisions
+            receipt_no: supabaseEnabled
+              ? `AUTO-${crypto.randomUUID()}`
+              : `RCP-${new Date().getFullYear()}-${String(state.fees.length + 1).padStart(4, "0")}`,
             student_id: st.id,
             student_name: st.full_name,
             registration_no: st.registration_no,
@@ -328,17 +475,24 @@ export function AdminResultsPanel() {
         <input placeholder="Grade / Status (e.g., PASS / A)" className="input-field" value={form.grade_or_status} onChange={(e) => setForm({ ...form, grade_or_status: e.target.value })} />
         <button type="button" onClick={() => {
           if (!form.registration_no.trim() || !form.student_name_snapshot.trim()) return;
-          const rows = form.marksLine.split("\n").map((line) => {
-            const [subject, obtained, max] = line.split(":");
-            return { subject: (subject || "Subject").trim(), obtained: Number(obtained) || 0, max: Number(max) || 100 };
-          });
+          const rows = form.marksLine
+            .split("\n")
+            .filter((line) => line.trim())
+            .map((line) => {
+              const [subject, obtained, max] = line.split(":");
+              return { subject: (subject || "Subject").trim(), obtained: Number(obtained) || 0, max: Number(max) || 100 };
+            });
+          // Link student_id and course_id automatically so students can view their own result under RLS
+          const matchedStudent = state.students.find(
+            (s) => s.registration_no.toUpperCase() === form.registration_no.trim().toUpperCase()
+          );
           upsertResult({
             id: crypto.randomUUID(),
-            student_id: null,
+            student_id: matchedStudent?.id ?? null,
             registration_no: form.registration_no.trim(),
             student_name_snapshot: form.student_name_snapshot.trim(),
-            course_id: null,
-            course_name_snapshot: form.course_name_snapshot,
+            course_id: matchedStudent?.course_id ?? null,
+            course_name_snapshot: form.course_name_snapshot || matchedStudent?.course_title || "",
             exam_title: form.exam_title || "Examination",
             exam_date: new Date().toISOString().slice(0, 10),
             marks_summary: rows,
@@ -388,13 +542,17 @@ export function AdminCertificatesPanel() {
         <input placeholder="Grade / Remarks" className="input-field" value={form.grade_or_remarks} onChange={(e) => setForm({ ...form, grade_or_remarks: e.target.value })} />
         <button type="button" onClick={() => {
           if (!form.certificate_no.trim() || !form.student_name_snapshot.trim()) return;
+          // Auto-link student_id when an exact match exists so students see approved certificates under RLS
+          const matchedStudent = state.students.find(
+            (s) => s.full_name.trim().toLowerCase() === form.student_name_snapshot.trim().toLowerCase()
+          );
           upsertCertificate({
             id: crypto.randomUUID(),
-            student_id: null,
-            course_id: null,
+            student_id: matchedStudent?.id ?? null,
+            course_id: matchedStudent?.course_id ?? null,
             certificate_no: form.certificate_no.trim().toUpperCase(),
             student_name_snapshot: form.student_name_snapshot.trim(),
-            course_name_snapshot: form.course_name_snapshot.trim(),
+            course_name_snapshot: form.course_name_snapshot.trim() || matchedStudent?.course_title || "",
             issue_date: form.issue_date,
             grade_or_remarks: form.grade_or_remarks,
             certificate_pdf_path: "",
